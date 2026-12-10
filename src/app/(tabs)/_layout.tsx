@@ -1,9 +1,11 @@
-import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { Tabs } from 'expo-router';
 import { useColorScheme } from 'react-native';
+import { useUnreadCount } from '../../hooks/use-unread-count';
 
 export default function TabsLayout() {
   const isDark = useColorScheme() === 'dark';
+  const unread = useUnreadCount();
 
   return (
     <Tabs
@@ -55,6 +57,8 @@ export default function TabsLayout() {
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="chatbubbles-outline" size={size} color={String(color)} />
           ),
+          tabBarBadge: unread > 0 ? (unread > 99 ? '99+' : unread) : undefined,
+          tabBarBadgeStyle: { backgroundColor: '#ED5571', color: '#FFFFFF' },
         }}
       />
 
