@@ -1,251 +1,106 @@
-
 import { router } from 'expo-router';
 import { useState } from 'react';
+import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { C } from '../components/arcade/theme';
+import { DotTrail, Girder, Panel, PixelButton, PixelInput, ScreenHeader, T } from '../components/arcade/ui';
+import { SocialLogin } from '../components/arcade/social-login';
+import { authCallbackUrl, authErrorText } from '../lib/auth-link';
 import { supabase } from '../lib/supabase';
 
-import {
-  Alert,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  useColorScheme,
-  View,
-} from 'react-native';
+type FormErrors = { name?: string; email?: string; password?: string; confirmPassword?: string };
 
-import AppButton from '../components/app-button';
-import AppInput from '../components/app-input';
-
-type FormErrors = {
-  name?: string;
-  email?: string;
-  password?: string;
-  confirmPassword?: string;
-};
-
+// НОВА ГРА: реєстрація через Supabase Auth.
 export default function RegisterScreen() {
-  const isDark = useColorScheme() === 'dark';
-
+  const insets = useSafeAreaInsets();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-
   const [errors, setErrors] = useState<FormErrors>({});
   const [submitting, setSubmitting] = useState(false);
 
-  function validateForm(): boolean {
-    const newErrors: FormErrors = {};
-
-    if (name.trim().length < 2) {
-      newErrors.name = "Введи ім'я (мінімум 2 символи)";
-    }
-
-    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-    if (!emailPattern.test(email.trim())) {
-      newErrors.email = 'Введи правильну електронну адресу';
-    }
-
-    if (password.length < 8) {
-      newErrors.password = 'Пароль має містити мінімум 8 символів';
-    }
-
-    if (confirmPassword !== password) {
-      newErrors.confirmPassword = 'Паролі не збігаються';
-    } else if (!confirmPassword) {
-      newErrors.confirmPassword = 'Підтверди пароль';
-    }
-
-    setErrors(newErrors);
-
-    return Object.keys(newErrors).length === 0;
+  function validate() {
+    const next: FormErrors = {};
+    if (name.trim().length < 2) next.name = "Введи ім'я (мінімум 2 символи)";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) next.email = 'Введи правильну електронну адресу';
+    if (password.length < 8) next.password = 'Пароль має містити мінімум 8 символів';
+    if (!confirmPassword) next.confirmPassword = 'Підтверди пароль';
+    else if (confirmPassword !== password) next.confirmPassword = 'Паролі не збігаються';
+    setErrors(next);
+    return Object.keys(next).length === 0;
   }
 
   async function handleRegister() {
-    if (submitting || !validateForm()) return;
+    if (submitting || !validate()) return;
     setSubmitting(true);
     try {
       const { data, error } = await supabase.auth.signUp({
         email: email.trim().toLowerCase(),
         password,
-        options: { data: { full_name: name.trim() } },
+        options: { data: { full_name: name.trim() }, emailRedirectTo: authCallbackUrl() },
       });
       if (error) {
-        Alert.alert('Помилка реєстрації', error.message);
+        Alert.alert('Помилка реєстрації', authErrorText(error.message));
         return;
       }
       if (data.session) {
-        router.replace('/(tabs)');
+        // Новий гравець одразу обирає героя.
+        router.replace('/heroes');
       } else {
         Alert.alert(
           'Перевір електронну пошту',
           'Якщо для цієї адреси можлива реєстрація, на неї надійде лист із підтвердженням. Після підтвердження увійди в акаунт.',
-          [{ text: 'До входу', onPress: () => router.replace('/login') }]
+          [{ text: 'До входу', onPress: () => router.replace('/login') }],
         );
       }
-    } catch {
-      Alert.alert('Помилка мережі', 'Не вдалося зв’язатися із сервером. Перевір інтернет.');
+    } catch (e) {
+      Alert.alert('Помилка мережі', authErrorText(e instanceof Error ? e.message : 'network'));
     } finally {
       setSubmitting(false);
     }
   }
 
+  const clear = (key: keyof FormErrors) => setErrors(p => ({ ...p, [key]: undefined }));
+
   return (
-    <KeyboardAvoidingView
-      style={{
-        flex: 1,
-        backgroundColor: isDark ? '#101827' : '#F5F7FC',
-      }}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <ScrollView
-        contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
-      >
-        <Text
-          style={[
-            styles.title,
-            { color: isDark ? '#FFFFFF' : '#252047' },
-          ]}
-        >
-          Створи акаунт
-        </Text>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: C.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <ScrollView contentContainerStyle={[styles.content, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 20 }]} keyboardShouldPersistTaps="handled">
+        <ScreenHeader back title="НОВА ГРА" subtitle="Створи гравця, щоб почати пригоду" />
 
-        <Text
-          style={[
-            styles.subtitle,
-            { color: isDark ? '#D5D3EF' : '#686184' },
-          ]}
-        >
-          Приєднуйся до Digital Campus
-        </Text>
-
-        <AppInput
-          label="Твоє ім'я"
-          placeholder="Введи своє ім'я"
-          value={name}
-          onChangeText={(text) => {
-            setName(text);
-            setErrors((prev) => ({
-              ...prev,
-              name: undefined,
-            }));
-          }}
-          autoCapitalize="words"
-          error={errors.name}
-        />
-
-        <AppInput
-          label="Електронна пошта"
-          placeholder="example@gmail.com"
-          value={email}
-          onChangeText={(text) => {
-            setEmail(text);
-            setErrors((prev) => ({
-              ...prev,
-              email: undefined,
-            }));
-          }}
-          keyboardType="email-address"
-          error={errors.email}
-        />
-
-        <AppInput
-          label="Пароль"
-          placeholder="Придумай пароль"
-          value={password}
-          onChangeText={(text) => {
-            setPassword(text);
-            setErrors((prev) => ({
-              ...prev,
-              password: undefined,
-              confirmPassword: undefined,
-            }));
-          }}
-          secureTextEntry
-          error={errors.password}
-        />
-
-        <AppInput
-          label="Підтвердження пароля"
-          placeholder="Повтори пароль"
-          value={confirmPassword}
-          onChangeText={(text) => {
-            setConfirmPassword(text);
-            setErrors((prev) => ({
-              ...prev,
-              confirmPassword: undefined,
-            }));
-          }}
-          secureTextEntry
-          error={errors.confirmPassword}
-        />
-
-        <AppButton
-          title="Створити акаунт"
-          onPress={() => { void handleRegister(); }}
-        loading={submitting}
-        disabled={submitting}
-          style={{ marginTop: 12 }}
-        />
+        <Panel color={C.cyan} inner={{ gap: 16, padding: 18 }}>
+          <PixelInput label="ІМ'Я ГРАВЦЯ" placeholder="Як тебе звати?" value={name}
+            onChangeText={t => { setName(t); clear('name'); }} autoCapitalize="words" autoComplete="name" error={errors.name} />
+          <PixelInput label="EMAIL" placeholder="student@college.ua" value={email}
+            onChangeText={t => { setEmail(t); clear('email'); }} keyboardType="email-address" autoCapitalize="none" autoComplete="email" error={errors.email} />
+          <PixelInput label="ПАРОЛЬ" placeholder="Мінімум 8 символів" value={password}
+            onChangeText={t => { setPassword(t); clear('password'); }} secureTextEntry autoComplete="new-password" error={errors.password} />
+          <PixelInput label="ЩЕ РАЗ ПАРОЛЬ" placeholder="Повтори пароль" value={confirmPassword}
+            onChangeText={t => { setConfirmPassword(t); clear('confirmPassword'); }} secureTextEntry autoComplete="new-password" error={errors.confirmPassword} />
+          <PixelButton title="СТАРТ" icon="plus" onPress={() => void handleRegister()} loading={submitting} style={{ marginTop: 6 }} />
+          <SocialLogin />
+          <Pressable onPress={() => router.push('/privacy')} hitSlop={8} accessibilityRole="link" style={{ marginTop: 4 }}>
+            <T v="small" style={{ textAlign: 'center', fontSize: 11 }}>
+              Реєструючись, ти погоджуєшся з <T v="small" color={C.cyan} style={{ fontSize: 11 }}>політикою конфіденційності</T>
+            </T>
+          </Pressable>
+        </Panel>
 
         <View style={styles.footer}>
-          <Text
-            style={{
-              color: isDark ? '#D5D3EF' : '#686184',
-            }}
-          >
-            Уже маєш акаунт?{' '}
-          </Text>
-
-          <Pressable
-            onPress={() => router.replace('/login')}
-            accessibilityRole="button"
-          >
-            <Text style={styles.link}>
-              Увійти
-            </Text>
+          <T v="small">Уже граєш?</T>
+          <Pressable onPress={() => router.replace('/login')} hitSlop={10} accessibilityRole="link">
+            <T v="label" color={C.cyan} style={{ fontSize: 13 }}>ПРОДОВЖИТИ →</T>
           </Pressable>
         </View>
+
+        <DotTrail style={{ marginTop: 34 }} />
+        <Girder style={{ marginTop: 16, marginHorizontal: -24 }} />
       </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  content: {
-    flexGrow: 1,
-    justifyContent: 'center',
-    paddingHorizontal: 24,
-    paddingVertical: 40,
-  },
-
-  title: {
-    fontSize: 30,
-    fontWeight: '800',
-    textAlign: 'center',
-    marginBottom: 10,
-  },
-
-  subtitle: {
-    fontSize: 15,
-    textAlign: 'center',
-    marginBottom: 36,
-  },
-
-  footer: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginTop: 28,
-  },
-
-  link: {
-    color: '#8265F5',
-    fontWeight: '700',
-  },
+  content: { flexGrow: 1, paddingHorizontal: 24 },
+  footer: { alignItems: 'center', gap: 14, marginTop: 28 },
 });

@@ -1,50 +1,56 @@
-import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
-  AudioModule, RecordingPresets,
-  useAudioPlayer, useAudioPlayerStatus,
-  useAudioRecorder, useAudioRecorderState,
+  AudioModule, RecordingPresets, useAudioPlayer, useAudioPlayerStatus, useAudioRecorder, useAudioRecorderState,
 } from 'expo-audio';
 import * as ImagePicker from 'expo-image-picker';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
-  Dimensions,
-  Image,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text, TextInput,
-  useColorScheme,
-  View,
+  ActivityIndicator, Alert, Dimensions, Image, KeyboardAvoidingView, Modal, Platform,
+  Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { PixelIcon } from '../../components/arcade/pixel';
+import { ReportSheet, type ReportTarget } from '../../components/arcade/report-sheet';
+import { accentFor, C, F } from '../../components/arcade/theme';
+import { Avatar, Empty, Girder, IconButton, PixelButton, T } from '../../components/arcade/ui';
 import { friendlyError } from '../../lib/friends';
 import {
   deleteMessage as deleteMessageApi, getMyId, isInConversation, loadConversation, loadPartner,
   markConversationRead, mediaUrl, messagePreview, sendMessage, setReaction, subscribeToMessages, uploadMedia,
   type ChatMessage, type ChatPartner,
 } from '../../lib/messages';
+import { blockStateFor, blockUser, loadBlocksSafe, type BlockState } from '../../lib/safety';
 
+// Ідентифікатори тем збережені з попередньої версії, щоб вибір користувачів не губився.
 type ChatTheme = 'default' | 'lavender' | 'ocean' | 'sunset' | 'forest';
 
-const THEMES: { id: ChatTheme; label: string; background: string; bubble: string; icon: string }[] = [
-  { id: 'default', label: 'Класична', background: '#101827', bubble: '#8265F5', icon: '💜' },
-  { id: 'lavender', label: 'Лаванда', background: '#30264B', bubble: '#9C78EA', icon: '🪻' },
-  { id: 'ocean', label: 'Океан', background: '#102F45', bubble: '#238CC8', icon: '🌊' },
-  { id: 'sunset', label: 'Захід сонця', background: '#49304A', bubble: '#DB7790', icon: '🌅' },
-  { id: 'forest', label: 'Ліс', background: '#193B33', bubble: '#3C9C79', icon: '🌿' },
+const THEMES: { id: ChatTheme; label: string; background: string; mine: string; theirs: string }[] = [
+  { id: 'default', label: 'Аркада', background: C.bg, mine: C.yellow, theirs: C.cyan },
+  { id: 'lavender', label: 'Неон', background: '#120A26', mine: C.pink, theirs: C.cyan },
+  { id: 'ocean', label: 'Океан', background: '#061428', mine: C.cyan, theirs: C.blueSoft },
+  { id: 'sunset', label: 'Захід', background: '#1E0A14', mine: C.orange, theirs: C.pink },
+  { id: 'forest', label: 'Ліс', background: '#06180F', mine: C.green, theirs: C.yellow },
 ];
+
+// Голосові: до 2 хвилин, моно 64 кбіт/с (~0,5 МБ за хвилину) — щоб не забивати сховище.
+const MAX_VOICE_MS = 2 * 60 * 1000;
+const VOICE_PRESET = { ...RecordingPresets.HIGH_QUALITY, numberOfChannels: 1, bitRate: 64000 };
 
 const formatDuration = (ms: number) => {
   const seconds = Math.floor(Math.max(0, ms) / 1000);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 };
+
+function dayLabel(iso: string) {
+  const d = new Date(iso);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const t = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  if (t === today) return 'СЬОГОДНІ';
+  if (t === today - 86_400_000) return 'ВЧОРА';
+  return d.toLocaleDateString('uk-UA', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
 
 // Додає або оновлює повідомлення, зберігаючи порядок за часом.
 function upsert(list: ChatMessage[], message: ChatMessage) {
@@ -66,24 +72,30 @@ function ChatImage({ path, onOpen }: { path: string; onOpen: (url: string) => vo
     mediaUrl(path).then(u => { if (active) setUrl(u); }).catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
   }, [path]);
-  if (failed) return <View style={[styles.photoMessage, styles.photoPlaceholder]}><Ionicons name="image-outline" size={30} color="#9693A8" /></View>;
-  if (!url) return <View style={[styles.photoMessage, styles.photoPlaceholder]}><ActivityIndicator color="#8265F5" /></View>;
+  if (failed) return <View style={[styles.photo, styles.photoPlaceholder]}><PixelIcon name="image" color={C.dim} size={27} /></View>;
+  if (!url) return <View style={[styles.photo, styles.photoPlaceholder]}><ActivityIndicator color={C.yellow} /></View>;
   return (
-    <Pressable onPress={() => onOpen(url)} accessibilityLabel="Переглянути фотографію">
-      <Image source={{ uri: url }} style={styles.photoMessage} resizeMode="cover" />
+    <Pressable onPress={() => onOpen(url)} accessibilityRole="imagebutton" accessibilityLabel="Переглянути фотографію">
+      <Image source={{ uri: url }} style={styles.photo} resizeMode="cover" />
     </Pressable>
   );
 }
 
+// «Хвиля» голосового: стовпчики різної висоти, стабільні для одного повідомлення.
+function Waveform({ seed, color }: { seed: string; color: string }) {
+  const bars = Array.from({ length: 14 }, (_, i) => 6 + ((seed.charCodeAt(i % seed.length) * (i + 3)) % 16));
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, height: 24 }}>
+      {bars.map((h, i) => <View key={i} style={{ width: 3, height: h, backgroundColor: color }} />)}
+    </View>
+  );
+}
+
+// 08 ЧАТ: текстові, голосові повідомлення, фото й оформлення чату.
 export default function ChatDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
   const themeKey = `@digital_campus_chat_theme_${id}`;
-  const dark = useColorScheme() === 'dark';
-  const bg = dark ? '#101827' : '#F5F7FC';
-  const surface = dark ? '#1D2A40' : '#FFFFFF';
-  const fg = dark ? '#FFFFFF' : '#252047';
-  const muted = dark ? '#C8D3E5' : '#686184';
 
   const [me, setMe] = useState<string | null>(null);
   const [partner, setPartner] = useState<ChatPartner | null>(null);
@@ -98,15 +110,15 @@ export default function ChatDetailScreen() {
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [selectedMessage, setSelectedMessage] = useState<ChatMessage | null>(null);
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
+  const [blockState, setBlockState] = useState<BlockState>('none');
+  const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
-  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorder = useAudioRecorder(VOICE_PRESET);
   const recorderState = useAudioRecorderState(recorder);
   const player = useAudioPlayer(null);
   const playerStatus = useAudioPlayerStatus(player);
-  const chosenTheme = THEMES.find(t => t.id === chatTheme) ?? THEMES[0];
-  const chatBackground = chatTheme === 'default' ? bg : chosenTheme.background;
-  const outgoingColor = chosenTheme.bubble;
+  const theme = THEMES.find(t => t.id === chatTheme) ?? THEMES[0];
 
   // Завантажуємо співрозмовника, історію та тему чату.
   useEffect(() => {
@@ -114,11 +126,12 @@ export default function ChatDetailScreen() {
     async function load() {
       try {
         if (!id) throw new Error('Студента не знайдено');
-        const [myId, other, history, savedTheme] = await Promise.all([
-          getMyId(), loadPartner(id), loadConversation(id), AsyncStorage.getItem(themeKey).catch(() => null),
+        const [myId, other, history, savedTheme, blocks] = await Promise.all([
+          getMyId(), loadPartner(id), loadConversation(id), AsyncStorage.getItem(themeKey).catch(() => null), loadBlocksSafe(),
         ]);
         if (!active) return;
         setMe(myId);
+        setBlockState(blockStateFor(blocks, id));
         setPartner(other);
         setMessages(history);
         // Відкрили чат — усі повідомлення від співрозмовника тепер прочитані.
@@ -150,7 +163,7 @@ export default function ChatDetailScreen() {
     });
   }, [me, id]);
 
-  const canSend = loaded && !!partner && !!me && me !== id;
+  const canSend = loaded && !!partner && !!me && me !== id && blockState === 'none';
 
   const post = useCallback(async (create: () => Promise<ChatMessage>) => {
     if (!canSend || sending) return false;
@@ -182,9 +195,7 @@ export default function ChatDetailScreen() {
         Alert.alert('Доступ до фото', 'Дозволь доступ до фотографій у налаштуваннях телефону.');
         return;
       }
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'], allowsEditing: false, quality: 0.8, selectionLimit: 1,
-      });
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: false, quality: 0.8, selectionLimit: 1 });
       if (result.canceled || !result.assets[0]?.uri) return;
       const asset = result.assets[0];
       const png = asset.mimeType === 'image/png';
@@ -203,7 +214,7 @@ export default function ChatDetailScreen() {
     if (!canSend || sending || !id) return;
     if (recorderState.isRecording) {
       try {
-        const duration = recorderState.durationMillis;
+        const duration = Math.min(recorderState.durationMillis, MAX_VOICE_MS);
         await recorder.stop();
         const uri = recorder.uri;
         if (!uri) throw new Error('Файл запису не знайдено');
@@ -231,6 +242,16 @@ export default function ChatDetailScreen() {
       Alert.alert('Помилка', 'Не вдалося почати запис. Перевір дозвіл на мікрофон.');
     }
   }, [canSend, sending, id, recorder, recorderState.durationMillis, recorderState.isRecording, post, replyTo]);
+
+  // Досягли ліміту — зупиняємо й надсилаємо автоматично (один раз за запис).
+  const autoStopped = useRef(false);
+  useEffect(() => {
+    if (!recorderState.isRecording) { autoStopped.current = false; return; }
+    if (recorderState.durationMillis >= MAX_VOICE_MS && !autoStopped.current) {
+      autoStopped.current = true;
+      void toggleRecording();
+    }
+  }, [recorderState.isRecording, recorderState.durationMillis, toggleRecording]);
 
   const playVoice = useCallback(async (message: ChatMessage) => {
     if (!message.audio_path || recorderState.isRecording) return;
@@ -272,20 +293,43 @@ export default function ChatDetailScreen() {
     const target = selectedMessage;
     Alert.alert('Видалити повідомлення?', 'Повідомлення зникне для вас обох.', [
       { text: 'Скасувати', style: 'cancel' },
-      { text: 'Видалити', style: 'destructive', onPress: () => {
-        void (async () => {
-          try {
-            await deleteMessageApi(target);
-            setMessages(list => list.filter(m => m.id !== target.id));
-            setSelectedMessage(null);
-            if (replyTo?.id === target.id) setReplyTo(null);
-          } catch (error) {
-            Alert.alert('Помилка', friendlyError(error));
-          }
-        })();
-      } },
+      {
+        text: 'Видалити', style: 'destructive', onPress: () => {
+          void (async () => {
+            try {
+              await deleteMessageApi(target);
+              setMessages(list => list.filter(m => m.id !== target.id));
+              setSelectedMessage(null);
+              if (replyTo?.id === target.id) setReplyTo(null);
+            } catch (error) {
+              Alert.alert('Помилка', friendlyError(error));
+            }
+          })();
+        },
+      },
     ]);
   }, [selectedMessage, replyTo]);
+
+  const reportMessage = useCallback(() => {
+    if (!selectedMessage || !partner) return;
+    setReportTarget({ userId: partner.id, name: partner.name, messageId: selectedMessage.id, messageText: messagePreview(selectedMessage) });
+    setSelectedMessage(null);
+  }, [selectedMessage, partner]);
+
+  const blockPartner = useCallback(() => {
+    if (!partner) return;
+    Alert.alert(`Заблокувати ${partner.name}?`, 'Ви не зможете писати одне одному, а дружба й запити в друзі видаляться. Людина не отримає сповіщення.', [
+      { text: 'Скасувати', style: 'cancel' },
+      {
+        text: 'Заблокувати', style: 'destructive', onPress: () => {
+          void (async () => {
+            try { await blockUser(partner.id); setBlockState('blocked-by-me'); }
+            catch (error) { Alert.alert('Не вдалося заблокувати', friendlyError(error)); }
+          })();
+        },
+      },
+    ]);
+  }, [partner]);
 
   const startReply = useCallback(() => {
     if (!selectedMessage) return;
@@ -299,45 +343,42 @@ export default function ChatDetailScreen() {
       setChatTheme(value);
       setThemePickerOpen(false);
     } catch {
-      Alert.alert('Помилка', 'Не вдалося зберегти фон чату.');
+      Alert.alert('Помилка', 'Не вдалося зберегти оформлення чату.');
     }
   }, [themeKey]);
 
-  if (!loaded) return (
-    <View style={[styles.center, { backgroundColor: bg }]}>
-      <ActivityIndicator color="#8265F5" size="large" />
-      <Text style={{ color: fg }}>Завантаження чату...</Text>
-    </View>
-  );
+  if (!loaded) {
+    return <View style={styles.center}><ActivityIndicator color={C.yellow} size="large" /><T v="label">ЗАВАНТАЖЕННЯ ЧАТУ…</T></View>;
+  }
 
-  if (!partner) return (
-    <View style={[styles.center, { backgroundColor: bg }]}>
-      <Text style={{ color: fg, textAlign: 'center', paddingHorizontal: 30 }}>{loadError || 'Студента не знайдено'}</Text>
-      <Pressable onPress={() => router.back()}><Text style={{ color: '#8265F5' }}>Назад</Text></Pressable>
-    </View>
-  );
+  if (!partner) {
+    return (
+      <View style={[styles.center, { paddingHorizontal: 24 }]}>
+        <Empty icon="close" title="ЧАТ НЕДОСТУПНИЙ" text={loadError || 'Студента не знайдено'}>
+          <PixelButton title="НАЗАД" icon="back" variant="outline" onPress={() => router.back()} />
+        </Empty>
+      </View>
+    );
+  }
 
-  const onBackground = chatTheme === 'default' ? muted : '#FFFFFF';
   const byId = new Map(messages.map(m => [m.id, m]));
   const isMine = (m: ChatMessage) => m.sender_id === me;
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: chatBackground }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={0}>
-      <View style={[styles.header, { backgroundColor: surface, paddingTop: insets.top + 10 }]}>
-        <Pressable onPress={() => router.back()} hitSlop={10} accessibilityLabel="Назад"><Ionicons name="arrow-back" size={24} color={fg} /></Pressable>
-        <View style={styles.avatar}>
-          {partner.avatar_url
-            ? <Image source={{ uri: partner.avatar_url }} style={styles.avatarImage} />
-            : <Text style={styles.avatarLetter}>{partner.name.charAt(0).toUpperCase()}</Text>}
-        </View>
-        <Pressable style={{ flex: 1 }} onPress={() => router.push({ pathname: '/student/[id]', params: { id: partner.id } })}>
-          <Text style={[styles.name, { color: fg }]} numberOfLines={1}>{partner.name}</Text>
-          <Text style={[styles.sub, { color: muted }]} numberOfLines={1}>{partner.university}</Text>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.background }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
+        <IconButton icon="back" label="Назад" onPress={() => router.back()} />
+        <Pressable style={styles.headerPerson} onPress={() => router.push({ pathname: '/student/[id]', params: { id: partner.id } })} accessibilityRole="button" accessibilityLabel={`Профіль ${partner.name}`}>
+          <Avatar name={partner.name} url={partner.avatar_url} color={accentFor(partner.id)} size={42} />
+          <View style={{ flex: 1 }}>
+            <T v="h" numberOfLines={1} style={{ fontSize: 15 }}>{partner.name}</T>
+            {!!partner.university && <T v="small" numberOfLines={1}>{partner.university}</T>}
+          </View>
         </Pressable>
-        <Pressable onPress={() => setThemePickerOpen(true)} hitSlop={12} style={styles.themeButton} accessibilityLabel="Змінити тему чату">
-          <Ionicons name="color-palette" size={23} color="#FFFFFF" />
-        </Pressable>
+        {blockState === 'none' && <IconButton icon="block" label="Заблокувати" color={C.red} onPress={blockPartner} />}
+        <IconButton icon="gear" label="Оформлення чату" color={C.cyan} onPress={() => setThemePickerOpen(true)} />
       </View>
+      <Girder />
 
       <ScrollView
         ref={scrollRef}
@@ -346,114 +387,163 @@ export default function ChatDetailScreen() {
         keyboardShouldPersistTaps="handled"
         onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
       >
-        {!!loadError && <Text style={[styles.notice, { color: '#ED5571' }]}>{loadError}</Text>}
-        {messages.length === 0 && <Text style={[styles.empty, { color: onBackground }]}>Напиши перше повідомлення 👋</Text>}
+        {!!loadError && <T v="small" color={C.red} style={{ textAlign: 'center', marginBottom: 12 }}>{loadError}</T>}
+        {messages.length === 0 && <Empty icon="chat" title="ПОЧНИ РОЗМОВУ" text="Напиши перше повідомлення — це +15 монет у завданнях дня." />}
 
-        {messages.map(message => {
+        {messages.map((message, i) => {
           const mine = isMine(message);
           const quoted = message.reply_to ? byId.get(message.reply_to) : undefined;
+          const showDay = i === 0 || dayLabel(messages[i - 1].created_at) !== dayLabel(message.created_at);
+          const ink = mine ? C.black : C.text;
           return (
-            <Pressable key={message.id} onLongPress={() => setSelectedMessage(message)} delayLongPress={350} style={[styles.bubble, mine ? { backgroundColor: outgoingColor, alignSelf: 'flex-end', borderBottomRightRadius: 5 } : { backgroundColor: surface, alignSelf: 'flex-start', borderBottomLeftRadius: 5 }]}>
-              {message.reply_to ? (
-                <View style={styles.quotedMessage}>
-                  <Text style={{ color: mine ? '#FFFFFF' : fg, fontSize: 12 }} numberOfLines={2}>↪ {quoted ? messagePreview(quoted) : 'Повідомлення видалено'}</Text>
+            <View key={message.id}>
+              {showDay && (
+                <View style={styles.dayRow}>
+                  <View style={styles.dayLine} />
+                  <T v="tiny">{dayLabel(message.created_at)}</T>
+                  <View style={styles.dayLine} />
                 </View>
-              ) : null}
-              {message.image_path ? <ChatImage path={message.image_path} onOpen={setPreviewImage} /> : null}
-              {message.audio_path ? (
-                <Pressable onPress={() => void playVoice(message)} style={styles.voiceRow} accessibilityLabel="Відтворити голосове повідомлення">
-                  <Ionicons name={playingId === message.id && playerStatus.playing ? 'pause-circle' : 'play-circle'} size={35} color={mine ? '#FFFFFF' : '#8265F5'} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ color: mine ? '#FFFFFF' : fg, fontWeight: '700' }}>Голосове повідомлення</Text>
-                    <Text style={{ color: mine ? '#EEE6FF' : muted, fontSize: 12 }}>{formatDuration(message.audio_duration ?? 0)}</Text>
+              )}
+              <Pressable
+                onLongPress={() => setSelectedMessage(message)}
+                delayLongPress={350}
+                accessibilityHint="Утримуй, щоб відповісти, поставити реакцію або видалити"
+                style={[
+                  styles.bubble,
+                  mine
+                    ? { alignSelf: 'flex-end', backgroundColor: theme.mine, borderRightWidth: 5, borderBottomWidth: 5, borderColor: '#00000066' }
+                    : { alignSelf: 'flex-start', backgroundColor: C.panelDeep, borderColor: theme.theirs, borderWidth: 3 },
+                ]}
+              >
+                {message.reply_to ? (
+                  <View style={[styles.quote, { borderLeftColor: mine ? C.black : theme.theirs }]}>
+                    <Text style={[styles.quoteText, { color: ink }]} numberOfLines={2}>{quoted ? messagePreview(quoted) : 'Повідомлення видалено'}</Text>
                   </View>
-                </Pressable>
-              ) : null}
-              {message.body ? <Text style={{ color: mine ? '#FFFFFF' : fg, fontSize: 15, lineHeight: 21 }}>{message.body}</Text> : null}
-              <Text style={{ color: mine ? '#F4EFFF' : muted, fontSize: 10, marginTop: 5, textAlign: 'right' }}>
-                {new Date(message.created_at).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })}
-              </Text>
-              {message.reaction ? <Text style={styles.reactionChip}>{message.reaction}</Text> : null}
-            </Pressable>
+                ) : null}
+                {message.image_path ? <ChatImage path={message.image_path} onOpen={setPreviewImage} /> : null}
+                {message.audio_path ? (
+                  <Pressable onPress={() => void playVoice(message)} style={styles.voice} accessibilityRole="button" accessibilityLabel="Відтворити голосове повідомлення">
+                    <View style={[styles.voicePlay, { backgroundColor: mine ? C.black : theme.theirs }]}>
+                      <PixelIcon name={playingId === message.id && playerStatus.playing ? 'pause' : 'play'} color={mine ? theme.mine : C.black} size={14} />
+                    </View>
+                    <Waveform seed={message.id} color={ink} />
+                    <Text style={[styles.duration, { color: ink }]}>{formatDuration(message.audio_duration ?? 0)}</Text>
+                  </Pressable>
+                ) : null}
+                {message.body ? <Text style={[styles.body, { color: ink }]}>{message.body}</Text> : null}
+                <Text style={[styles.time, { color: mine ? '#000000AA' : C.dim }]}>
+                  {new Date(message.created_at).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })}
+                </Text>
+                {message.reaction ? <View style={styles.reaction}><Text style={{ fontSize: 16 }}>{message.reaction}</Text></View> : null}
+              </Pressable>
+            </View>
           );
         })}
       </ScrollView>
 
       {recorderState.isRecording && (
-        <View style={[styles.recordingBanner, { backgroundColor: surface }]}>
-          <Ionicons name="radio-button-on" size={19} color="#ED5571" />
-          <Text style={{ color: fg, flex: 1 }}>Запис триває · {formatDuration(recorderState.durationMillis)}</Text>
-          <Text style={{ color: muted, fontSize: 12 }}>Натисни мікрофон для надсилання</Text>
+        <View style={styles.banner}>
+          <View style={{ width: 12, height: 12, backgroundColor: C.red }} />
+          <T v="bold" style={{ flex: 1 }}>Запис · {formatDuration(recorderState.durationMillis)} / {formatDuration(MAX_VOICE_MS)}</T>
+          {MAX_VOICE_MS - recorderState.durationMillis <= 10000
+            ? <T v="small" color={C.red}>Ще {Math.max(0, Math.ceil((MAX_VOICE_MS - recorderState.durationMillis) / 1000))} с</T>
+            : <T v="small">Натисни ■, щоб надіслати</T>}
         </View>
       )}
-
       {sending && (
-        <View style={[styles.recordingBanner, { backgroundColor: surface }]}>
-          <ActivityIndicator color="#8265F5" />
-          <Text style={{ color: muted, flex: 1 }}>Надсилання...</Text>
+        <View style={styles.banner}>
+          <ActivityIndicator color={C.yellow} />
+          <T v="small" style={{ flex: 1 }}>Надсилання…</T>
         </View>
       )}
-
       {replyTo && (
-        <View style={[styles.replyBanner, { backgroundColor: surface }]}>
-          <Ionicons name="return-up-back" size={20} color="#8265F5" />
-          <Text style={{ flex: 1, color: fg }} numberOfLines={1}>Відповідь: {messagePreview(replyTo)}</Text>
-          <Pressable onPress={() => setReplyTo(null)} accessibilityLabel="Скасувати відповідь"><Ionicons name="close" size={22} color={muted} /></Pressable>
+        <View style={styles.banner}>
+          <PixelIcon name="reply" color={C.cyan} size={18} />
+          <T v="small" color={C.text} numberOfLines={1} style={{ flex: 1 }}>Відповідь: {messagePreview(replyTo)}</T>
+          <Pressable onPress={() => setReplyTo(null)} hitSlop={12} accessibilityRole="button" accessibilityLabel="Скасувати відповідь">
+            <PixelIcon name="close" color={C.muted} size={14} />
+          </Pressable>
         </View>
       )}
 
-      <View style={[styles.composer, { backgroundColor: surface, paddingBottom: Math.max(12, insets.bottom) }]}>
-        <Pressable onPress={() => void sendPhoto()} disabled={!canSend || sending || recorderState.isRecording} style={styles.photoButton} accessibilityLabel="Додати фотографію">
-          <Ionicons name="image-outline" size={25} color="#8265F5" />
-        </Pressable>
-        <TextInput value={draft} onChangeText={setDraft} placeholder="Написати повідомлення..." placeholderTextColor="#9693A8" multiline style={[styles.input, { color: fg, backgroundColor: bg }]} maxLength={2000} editable={!recorderState.isRecording} />
-        {draft.trim() ? (
-          <Pressable onPress={() => void send()} disabled={!canSend || sending || recorderState.isRecording} style={[styles.send, (!canSend || sending) && { opacity: 0.5 }]} accessibilityLabel="Надіслати повідомлення">
-            <Ionicons name="send" size={20} color="#FFFFFF" />
-          </Pressable>
-        ) : (
-          <Pressable onPress={() => void toggleRecording()} disabled={!canSend || sending} style={[styles.send, recorderState.isRecording && styles.recordingButton]} accessibilityLabel={recorderState.isRecording ? 'Завершити й надіслати запис' : 'Записати голосове повідомлення'}>
-            <Ionicons name={recorderState.isRecording ? 'stop' : 'mic'} size={22} color="#FFFFFF" />
-          </Pressable>
-        )}
-      </View>
+      {blockState !== 'none' ? (
+        <View style={[styles.blockedBar, { paddingBottom: Math.max(14, insets.bottom) }]}>
+          <PixelIcon name="block" color={C.red} size={18} />
+          <T v="small" color={C.text} style={{ flex: 1 }}>
+            {blockState === 'blocked-by-me' ? 'Ти заблокувала цього студента. Розблокувати можна в його профілі.' : 'Ти не можеш писати в цей чат.'}
+          </T>
+        </View>
+      ) : (
+        <View style={[styles.composer, { paddingBottom: Math.max(12, insets.bottom) }]}>
+          <IconButton icon="camera" label="Додати фотографію" color={C.cyan} onPress={() => void sendPhoto()} />
+          <TextInput
+            value={draft}
+            onChangeText={setDraft}
+            placeholder="Написати повідомлення…"
+            placeholderTextColor={C.dim}
+            multiline
+            maxLength={2000}
+            editable={!recorderState.isRecording}
+            style={styles.input}
+          />
+          {draft.trim() ? (
+            <Pressable onPress={() => void send()} disabled={!canSend || sending} style={[styles.send, (!canSend || sending) && { opacity: 0.5 }]} accessibilityRole="button" accessibilityLabel="Надіслати повідомлення">
+              <PixelIcon name="play" color={C.black} size={18} />
+            </Pressable>
+          ) : (
+            <Pressable
+              onPress={() => void toggleRecording()}
+              disabled={!canSend || sending}
+              style={[styles.send, recorderState.isRecording && { backgroundColor: C.red, borderColor: '#8A1020' }]}
+              accessibilityRole="button"
+              accessibilityLabel={recorderState.isRecording ? 'Завершити й надіслати запис' : 'Записати голосове повідомлення'}
+            >
+              <PixelIcon name={recorderState.isRecording ? 'stop' : 'mic'} color={C.black} size={18} />
+            </Pressable>
+          )}
+        </View>
+      )}
 
       <Modal visible={!!selectedMessage} transparent animationType="fade" onRequestClose={() => setSelectedMessage(null)}>
-        <View style={styles.actionOverlay}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={() => setSelectedMessage(null)} />
-          <View style={[styles.actionPanel, { backgroundColor: surface }]}>
-            <Text style={[styles.modalTitle, { color: fg, marginBottom: 15 }]}>Дії з повідомленням</Text>
-            <View style={styles.reactionsRow}>
+        <View style={styles.overlay}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setSelectedMessage(null)} accessibilityLabel="Закрити" />
+          <View style={[styles.sheet, { paddingBottom: insets.bottom + 24 }]}>
+            <T v="h" color={C.yellow} style={{ marginBottom: 16 }}>ДІЇ</T>
+            <View style={styles.reactions}>
               {['❤️', '😂', '👍', '🔥', '😮'].map(emoji => (
-                <Pressable key={emoji} onPress={() => void addReaction(emoji)} style={styles.reactionButton}><Text style={{ fontSize: 26 }}>{emoji}</Text></Pressable>
+                <Pressable key={emoji} onPress={() => void addReaction(emoji)} style={[styles.reactionButton, selectedMessage?.reaction === emoji && { borderColor: C.yellow }]} accessibilityRole="button" accessibilityLabel={`Реакція ${emoji}`}>
+                  <Text style={{ fontSize: 24 }}>{emoji}</Text>
+                </Pressable>
               ))}
             </View>
-            <Pressable style={styles.actionRow} onPress={startReply}><Ionicons name="return-up-back" size={22} color="#8265F5" /><Text style={{ color: fg, fontSize: 16 }}>Відповісти</Text></Pressable>
-            {selectedMessage && isMine(selectedMessage) && (
-              <Pressable style={styles.actionRow} onPress={deleteMessage}><Ionicons name="trash-outline" size={22} color="#ED5571" /><Text style={{ color: '#ED5571', fontSize: 16 }}>Видалити</Text></Pressable>
+            {blockState === 'none' && <PixelButton small title="ВІДПОВІСТИ" icon="reply" variant="outline" onPress={startReply} style={{ marginTop: 8 }} />}
+            {selectedMessage && !isMine(selectedMessage) && (
+              <PixelButton small title="ПОСКАРЖИТИСЯ" icon="flag" variant="outline" color={C.orange} onPress={reportMessage} style={{ marginTop: 10 }} />
             )}
-            <Pressable style={styles.actionRow} onPress={() => setSelectedMessage(null)}><Text style={{ color: muted, fontSize: 16 }}>Скасувати</Text></Pressable>
+            {selectedMessage && isMine(selectedMessage) && (
+              <PixelButton small title="ВИДАЛИТИ" icon="trash" variant="danger" onPress={deleteMessage} style={{ marginTop: 10 }} />
+            )}
           </View>
         </View>
       </Modal>
 
       <Modal visible={themePickerOpen} transparent animationType="slide" onRequestClose={() => setThemePickerOpen(false)}>
-        <View style={styles.modalOverlay}>
+        <View style={styles.overlay}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setThemePickerOpen(false)} accessibilityLabel="Закрити вибір теми" />
-          <View style={[styles.themePanel, { backgroundColor: surface }]}>
-            <View style={styles.modalHeading}>
-              <Text style={[styles.modalTitle, { color: fg }]}>Оформлення чату 🎨</Text>
-              <Pressable onPress={() => setThemePickerOpen(false)} accessibilityLabel="Закрити"><Ionicons name="close" size={24} color={fg} /></Pressable>
+          <View style={[styles.sheet, { paddingBottom: insets.bottom + 24 }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+              <T v="h" color={C.yellow}>ОФОРМЛЕННЯ</T>
+              <IconButton icon="close" label="Закрити" color={C.muted} size={40} onPress={() => setThemePickerOpen(false)} />
             </View>
-            <Text style={[styles.modalHint, { color: muted }]}>Вибери фон і колір повідомлень для цієї переписки</Text>
+            <T v="small" style={{ marginTop: 8, marginBottom: 18 }}>Обери фон і кольори повідомлень для цієї переписки</T>
             <View style={styles.themeGrid}>
-              {THEMES.map(theme => (
-                <Pressable key={theme.id} onPress={() => void changeTheme(theme.id)} style={[styles.themeOption, { borderColor: chatTheme === theme.id ? '#8265F5' : 'transparent' }]}>
-                  <View style={[styles.themeSwatch, { backgroundColor: theme.background }]}>
-                    <View style={[styles.swatchBubble, { backgroundColor: theme.bubble }]} />
-                    <Text style={styles.swatchEmoji}>{theme.icon}</Text>
+              {THEMES.map(t => (
+                <Pressable key={t.id} onPress={() => void changeTheme(t.id)} style={[styles.themeOption, { borderColor: chatTheme === t.id ? C.yellow : C.blue }]} accessibilityRole="button" accessibilityState={{ selected: chatTheme === t.id }} accessibilityLabel={`Тема ${t.label}`}>
+                  <View style={[styles.swatch, { backgroundColor: t.background }]}>
+                    <View style={{ width: '70%', height: 14, borderWidth: 2, borderColor: t.theirs }} />
+                    <View style={{ width: '60%', height: 14, backgroundColor: t.mine, alignSelf: 'flex-end' }} />
                   </View>
-                  <Text style={[styles.themeLabel, { color: fg }]}>{theme.label}</Text>
+                  <T v="tiny" color={C.text} style={{ marginTop: 8 }}>{t.label.toUpperCase()}</T>
                 </Pressable>
               ))}
             </View>
@@ -463,56 +553,50 @@ export default function ChatDetailScreen() {
 
       <Modal visible={!!previewImage} transparent animationType="fade" onRequestClose={() => setPreviewImage(null)}>
         <View style={styles.imageOverlay}>
-          <Pressable style={styles.previewClose} onPress={() => setPreviewImage(null)} accessibilityLabel="Закрити фото"><Ionicons name="close" size={29} color="#FFFFFF" /></Pressable>
-          {previewImage ? <Image source={{ uri: previewImage }} style={styles.fullImage} resizeMode="contain" /> : null}
+          <View style={[styles.previewClose, { top: insets.top + 16 }]}>
+            <IconButton icon="close" label="Закрити фото" color={C.white} onPress={() => setPreviewImage(null)} />
+          </View>
+          {previewImage ? <Image source={{ uri: previewImage }} style={{ width: '100%', height: '80%' }} resizeMode="contain" /> : null}
         </View>
       </Modal>
+      <ReportSheet target={reportTarget} onClose={() => setReportTarget(null)} onBlock={blockState === 'none' ? blockPartner : undefined} />
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 15 },
-  header: { paddingHorizontal: 18, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 12 },
-  avatar: { width: 45, height: 45, borderRadius: 15, backgroundColor: '#EEE9FF', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  avatarImage: { width: '100%', height: '100%' },
-  avatarLetter: { fontSize: 20, fontWeight: '800', color: '#654AC6' },
-  name: { fontSize: 16, fontWeight: '800' },
-  sub: { fontSize: 11, marginTop: 3 },
-  themeButton: { width: 40, height: 40, borderRadius: 13, backgroundColor: '#8265F5', justifyContent: 'center', alignItems: 'center' },
-  messages: { paddingHorizontal: 18, paddingTop: 20, paddingBottom: 25, flexGrow: 1 },
-  notice: { fontSize: 11, textAlign: 'center', lineHeight: 17, marginBottom: 20 },
-  empty: { fontSize: 15, textAlign: 'center', marginTop: 35 },
-  bubble: { maxWidth: '85%', paddingHorizontal: 10, paddingVertical: 9, borderRadius: 18, marginBottom: 10 },
-  photoMessage: { width: Math.min(Dimensions.get('window').width * 0.61, 260), height: 210, borderRadius: 12 },
-  photoPlaceholder: { backgroundColor: '#00000022', alignItems: 'center', justifyContent: 'center' },
-  voiceRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 190, paddingVertical: 3 },
-  recordingBanner: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 16, paddingVertical: 10 },
-  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 10, paddingHorizontal: 14, paddingTop: 12 },
-  photoButton: { width: 35, height: 45, justifyContent: 'center', alignItems: 'center' },
-  input: { flex: 1, borderRadius: 20, paddingHorizontal: 15, paddingVertical: 12, fontSize: 14, maxHeight: 115, minHeight: 45 },
-  send: { width: 45, height: 45, borderRadius: 16, backgroundColor: '#8265F5', alignItems: 'center', justifyContent: 'center' },
-  recordingButton: { backgroundColor: '#ED5571' },
-  replyBanner: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 10 },
-  quotedMessage: { paddingLeft: 9, borderLeftWidth: 3, borderLeftColor: '#D7C8FF', marginBottom: 6 },
-  reactionChip: { fontSize: 17, alignSelf: 'flex-end', marginTop: 4 },
-  actionOverlay: { flex: 1, backgroundColor: '#00000099', justifyContent: 'flex-end' },
-  actionPanel: { paddingHorizontal: 20, paddingTop: 22, paddingBottom: 40, borderTopLeftRadius: 25, borderTopRightRadius: 25 },
-  reactionsRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 },
-  reactionButton: { padding: 7 },
-  actionRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14 },
-  modalOverlay: { flex: 1, backgroundColor: '#00000099', justifyContent: 'flex-end' },
-  themePanel: { paddingHorizontal: 20, paddingTop: 24, paddingBottom: 42, borderTopLeftRadius: 28, borderTopRightRadius: 28 },
-  modalHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  modalTitle: { fontSize: 21, fontWeight: '800' },
-  modalHint: { fontSize: 13, marginTop: 8, marginBottom: 22 },
-  themeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, justifyContent: 'space-between' },
-  themeOption: { width: '30%', padding: 5, borderWidth: 2, borderRadius: 17, alignItems: 'center' },
-  themeSwatch: { width: '100%', height: 86, borderRadius: 12, padding: 10, justifyContent: 'space-between', alignItems: 'flex-end' },
-  swatchBubble: { width: '70%', height: 23, borderRadius: 10 },
-  swatchEmoji: { fontSize: 19, alignSelf: 'flex-start' },
-  themeLabel: { fontSize: 11, fontWeight: '700', marginTop: 7, textAlign: 'center' },
-  imageOverlay: { flex: 1, backgroundColor: '#08080B', justifyContent: 'center', alignItems: 'center' },
-  previewClose: { position: 'absolute', top: 60, right: 24, zIndex: 2 },
-  fullImage: { width: '100%', height: '80%' },
+  center: { flex: 1, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center', gap: 14 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingBottom: 12, backgroundColor: C.bg },
+  headerPerson: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  messages: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 24, flexGrow: 1 },
+  dayRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, marginVertical: 14 },
+  dayLine: { width: 40, height: 3, backgroundColor: C.blue },
+  bubble: { maxWidth: '84%', paddingHorizontal: 12, paddingVertical: 10, marginBottom: 14, borderRadius: 3 },
+  body: { fontFamily: F.body, fontSize: 14, lineHeight: 19 },
+  time: { fontFamily: F.bodyBold, fontSize: 10, marginTop: 6, textAlign: 'right' },
+  quote: { borderLeftWidth: 3, paddingLeft: 8, marginBottom: 8 },
+  quoteText: { fontFamily: F.body, fontSize: 12, opacity: 0.85 },
+  photo: { width: Math.min(Dimensions.get('window').width * 0.6, 260), height: 200, marginBottom: 4 },
+  photoPlaceholder: { backgroundColor: '#FFFFFF14', alignItems: 'center', justifyContent: 'center' },
+  voice: { flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 200, minHeight: 44 },
+  voicePlay: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
+  duration: { fontFamily: F.bodyBold, fontSize: 12 },
+  reaction: { position: 'absolute', bottom: -12, left: -6, backgroundColor: C.panel, borderWidth: 2, borderColor: C.blue, paddingHorizontal: 3 },
+  blockedBar: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 18, paddingTop: 14, backgroundColor: C.panel, borderTopWidth: 3, borderTopColor: C.red },
+  banner: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 10, backgroundColor: C.panel, borderTopWidth: 2, borderTopColor: C.blue },
+  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 10, paddingHorizontal: 12, paddingTop: 12, backgroundColor: C.bg, borderTopWidth: 3, borderTopColor: C.blue },
+  input: {
+    flex: 1, minHeight: 44, maxHeight: 120, borderWidth: 3, borderColor: C.blue, backgroundColor: C.panelDeep,
+    color: C.text, fontFamily: F.body, fontSize: 14, paddingHorizontal: 12, paddingVertical: 10,
+  },
+  send: { width: 50, height: 46, backgroundColor: C.yellow, alignItems: 'center', justifyContent: 'center', borderRightWidth: 4, borderBottomWidth: 5, borderColor: '#9C7F00' },
+  overlay: { flex: 1, backgroundColor: '#000000AA', justifyContent: 'flex-end' },
+  sheet: { backgroundColor: C.panel, borderTopWidth: 3, borderColor: C.blue, padding: 20 },
+  reactions: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 },
+  reactionButton: { width: 52, height: 52, alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: C.blue },
+  themeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  themeOption: { width: '30%', flexGrow: 1, borderWidth: 3, padding: 6, alignItems: 'center' },
+  swatch: { width: '100%', height: 70, padding: 8, justifyContent: 'space-between' },
+  imageOverlay: { flex: 1, backgroundColor: '#000000F0', justifyContent: 'center', alignItems: 'center' },
+  previewClose: { position: 'absolute', right: 20, zIndex: 2 },
 });

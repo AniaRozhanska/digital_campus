@@ -1,38 +1,33 @@
-import { Ionicons } from '@expo/vector-icons';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { C, F } from '../components/arcade/theme';
+import { Avatar, DotTrail, Empty, IconButton, Panel, PixelButton, ScreenHeader, T, Tag } from '../components/arcade/ui';
 import {
-  ActivityIndicator,
-  Alert,
-  Image,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  useColorScheme,
-  View,
-} from 'react-native';
-import {
-  deleteRequest, friendlyError,
-  loadFriendLists, respondToRequest,
+  deleteRequest, friendlyError, loadFriendLists, respondToRequest,
   type FriendEntry, type FriendLists,
 } from '../lib/friends';
 
 type Tab = 'friends' | 'incoming' | 'sent';
-const empty: FriendLists = { friends: [], incoming: [], sent: [] };
+const EMPTY: FriendLists = { friends: [], incoming: [], sent: [] };
+const pad = (n: number) => String(n).padStart(2, '0');
 
-const initials = (name: string) =>
-  name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]?.toUpperCase()).join('') || '?';
+const TABS: { key: Tab; label: string; color: string }[] = [
+  { key: 'friends', label: 'МОЇ', color: C.cyan },
+  { key: 'incoming', label: 'ВХІДНІ', color: C.pink },
+  { key: 'sent', label: 'НАДІСЛАНІ', color: C.yellow },
+];
 
+const subtitleOf = (e: FriendEntry) =>
+  [e.profile.specialty, e.profile.course && `${e.profile.course} курс`].filter(Boolean).join(' · ') || e.profile.university || 'Студент';
+
+// 06 ДРУЗІ: вкладки «Мої», «Вхідні», «Надіслані»; прийняти або відхилити запит.
 export default function FriendsScreen() {
-  const dark = useColorScheme() === 'dark';
-  const bg = dark ? '#101827' : '#F5F7FC';
-  const surface = dark ? '#1D2A40' : '#FFFFFF';
-  const fg = dark ? '#FFFFFF' : '#252047';
-  const muted = dark ? '#C8D3E5' : '#686184';
-  const [tab, setTab] = useState<Tab>('friends');
-  const [lists, setLists] = useState<FriendLists>(empty);
+  const insets = useSafeAreaInsets();
+  const params = useLocalSearchParams<{ tab?: string }>();
+  const [tab, setTab] = useState<Tab>(params.tab === 'incoming' || params.tab === 'sent' ? params.tab : 'friends');
+  const [lists, setLists] = useState<FriendLists>(EMPTY);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -40,19 +35,16 @@ export default function FriendsScreen() {
 
   const reload = useCallback(async () => {
     try {
-      setLoadError('');
       setLists(await loadFriendLists());
+      setLoadError('');
     } catch (error) {
       setLoadError(friendlyError(error));
+    } finally {
+      setLoading(false);
     }
   }, []);
 
-  useFocusEffect(useCallback(() => {
-    let active = true;
-    setLoading(true);
-    void reload().finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [reload]));
+  useFocusEffect(useCallback(() => { void reload(); }, [reload]));
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -65,11 +57,10 @@ export default function FriendsScreen() {
     setBusyId(requestId);
     try {
       await action();
-      await reload();
     } catch (error) {
       Alert.alert('Помилка', friendlyError(error));
-      await reload();
     } finally {
+      await reload();
       setBusyId(null);
     }
   };
@@ -87,143 +78,92 @@ export default function FriendsScreen() {
   );
 
   const goStudent = (id: string) => router.push({ pathname: '/student/[id]', params: { id } });
-  const chatSoon = () => Alert.alert('Незабаром', 'Чат між акаунтами підключимо наступним етапом.');
-
+  const goChat = (id: string) => router.push({ pathname: '/chat/[id]', params: { id } });
   const current = lists[tab];
-  const buttons: { key: Tab; label: string; count: number }[] = [
-    { key: 'friends', label: 'Мої друзі', count: lists.friends.length },
-    { key: 'incoming', label: 'Вхідні', count: lists.incoming.length },
-    { key: 'sent', label: 'Надіслані', count: lists.sent.length },
-  ];
-  const statusText: Record<Tab, string> = {
-    friends: '● У друзях',
-    incoming: '● Хоче додати тебе в друзі',
-    sent: '● Запит надіслано',
-  };
+  const color = TABS.find(t => t.key === tab)!.color;
 
   return (
     <ScrollView
-      style={{ flex: 1, backgroundColor: bg }}
-      contentContainerStyle={styles.container}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#8265F5" />}
+      style={{ flex: 1, backgroundColor: C.bg }}
+      contentContainerStyle={[styles.page, { paddingTop: insets.top + 18, paddingBottom: insets.bottom + 30 }]}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} tintColor={C.yellow} />}
     >
-      <Pressable onPress={() => router.back()} style={styles.backButton} accessibilityLabel="Назад">
-        <Ionicons name="arrow-back" size={24} color={fg} />
-        <Text style={[styles.backLabel, { color: fg }]}>Назад</Text>
-      </Pressable>
-      <Text style={[styles.title, { color: fg }]}>Мої друзі 💜</Text>
-      <Text style={[styles.subtitle, { color: muted }]}>Знайомства та запити в Digital Campus. Потягни вниз, щоб оновити.</Text>
+      <ScreenHeader back title="ДРУЗІ" />
 
       <View style={styles.tabs}>
-        {buttons.map(item => (
-          <Pressable key={item.key} onPress={() => setTab(item.key)}
-            style={[styles.tab, { backgroundColor: tab === item.key ? '#8265F5' : surface }]}>
-            <Text style={[styles.tabText, { color: tab === item.key ? '#FFFFFF' : fg }]}>{item.label} ({item.count})</Text>
-          </Pressable>
-        ))}
+        {TABS.map(t => {
+          const active = tab === t.key;
+          return (
+            <Pressable
+              key={t.key}
+              onPress={() => setTab(t.key)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+              style={[styles.tab, { borderColor: active ? t.color : C.blue, backgroundColor: active ? t.color : C.panelDeep }]}
+            >
+              <Text style={[styles.tabLabel, { color: active ? C.black : C.muted }]}>{t.label}</Text>
+              <Text style={[styles.tabCount, { color: active ? C.black : C.text }]}>{pad(lists[t.key].length)}</Text>
+            </Pressable>
+          );
+        })}
       </View>
 
-      {loading ? <ActivityIndicator color="#8265F5" style={{ marginTop: 35 }} /> : null}
+      {loading && <ActivityIndicator color={C.yellow} style={{ marginTop: 30 }} />}
+      {!!loadError && <T v="small" color={C.red} style={{ marginBottom: 12 }}>{loadError}</T>}
 
-      {!loading && loadError ? (
-        <View style={[styles.emptyCard, { backgroundColor: surface }]}>
-          <Ionicons name="cloud-offline-outline" size={42} color="#ED5571" />
-          <Text style={[styles.emptyTitle, { color: fg }]}>Не вдалося завантажити</Text>
-          <Text style={[styles.emptyDescription, { color: muted }]}>{loadError}</Text>
-          <Pressable onPress={onRefresh} style={styles.primaryButton}><Text style={styles.primaryText}>Спробувати ще раз</Text></Pressable>
-        </View>
-      ) : null}
+      {!loading && current.length === 0 && (
+        <Empty
+          icon={tab === 'friends' ? 'students' : tab === 'incoming' ? 'heart' : 'play'}
+          title={tab === 'friends' ? 'ПОКИ НЕМАЄ ДРУЗІВ' : tab === 'incoming' ? 'НЕМАЄ ЗАПИТІВ' : 'НІЧОГО НЕ НАДІСЛАНО'}
+          text={tab === 'friends' ? 'Знайди студентів зі спільними інтересами й додай їх у друзі.' : undefined}
+        />
+      )}
 
-      {!loading && !loadError && current.length === 0 ? (
-        <View style={[styles.emptyCard, { backgroundColor: surface }]}>
-          <Ionicons name={tab === 'friends' ? 'people-outline' : 'mail-outline'} size={42} color="#8265F5" />
-          <Text style={[styles.emptyTitle, { color: fg }]}>
-            {tab === 'friends' ? 'Друзів поки немає' : tab === 'incoming' ? 'Немає вхідних запитів' : 'Немає надісланих запитів'}
-          </Text>
-          <Text style={[styles.emptyDescription, { color: muted }]}>Знайди цікавих студентів у пошуку та додай їх у друзі з профілю.</Text>
-          <Pressable onPress={() => router.push('/(tabs)/students')} style={styles.primaryButton}>
-            <Text style={styles.primaryText}>Знайти студентів</Text>
-          </Pressable>
-        </View>
-      ) : null}
-
-      {!loading && !loadError && current.map(entry => {
-        const { profile } = entry;
+      {current.map(entry => {
         const busy = busyId === entry.request.id;
-        const details = [profile.specialty, profile.course ? `${profile.course} курс` : ''].filter(Boolean).join(' · ');
         return (
-          <View key={entry.request.id} style={[styles.card, { backgroundColor: surface, opacity: busy ? 0.6 : 1 }]}>
-            <Pressable style={styles.studentRow} onPress={() => goStudent(profile.id)}>
-              <View style={styles.avatar}>
-                {profile.avatar_url
-                  ? <Image source={{ uri: profile.avatar_url }} style={styles.avatarImage} />
-                  : <Text style={styles.avatarText}>{initials(profile.name)}</Text>}
+          <Panel key={entry.request.id} color={color} style={{ marginBottom: 14 }} inner={{ gap: 14 }}>
+            <Pressable style={styles.person} onPress={() => goStudent(entry.profile.id)} accessibilityRole="button" accessibilityLabel={`Профіль: ${entry.profile.name}`}>
+              <Avatar name={entry.profile.name} url={entry.profile.avatar_url} color={color} size={50} />
+              <View style={{ flex: 1, gap: 2 }}>
+                <T v="bold" numberOfLines={1}>{entry.profile.name}</T>
+                <T v="small" numberOfLines={1}>{subtitleOf(entry)}</T>
               </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.studentName, { color: fg }]}>{profile.name}</Text>
-                {!!profile.university && <Text style={[styles.university, { color: muted }]}>{profile.university}</Text>}
-                {!!details && <Text style={[styles.university, { color: muted }]}>{details}</Text>}
-                <Text style={styles.status}>{statusText[tab]}</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={20} color={muted} />
+              {tab === 'sent' && <Tag label="ОЧІКУЄ" color={C.yellow} />}
+              {tab === 'friends' && <Tag label="ДРУЗІ" color={C.cyan} filled />}
             </Pressable>
-            <View style={styles.actions}>
-              {tab === 'friends' ? (
-                <>
-                  <Pressable disabled={!!busyId} style={[styles.action, styles.primaryAction]} onPress={chatSoon}>
-                    <Ionicons name="chatbubble-outline" size={17} color="#FFFFFF" /><Text style={styles.primaryText}>Написати</Text>
-                  </Pressable>
-                  <Pressable disabled={!!busyId} style={[styles.action, styles.secondaryAction]} onPress={() => remove(entry)}>
-                    <Text style={styles.secondaryText}>Видалити</Text>
-                  </Pressable>
-                </>
-              ) : tab === 'incoming' ? (
-                <>
-                  <Pressable disabled={!!busyId} style={[styles.action, styles.primaryAction]} onPress={() => void accept(entry)}>
-                    <Text style={styles.primaryText}>Прийняти</Text>
-                  </Pressable>
-                  <Pressable disabled={!!busyId} style={[styles.action, styles.secondaryAction]} onPress={() => void decline(entry)}>
-                    <Text style={styles.secondaryText}>Відхилити</Text>
-                  </Pressable>
-                </>
-              ) : (
-                <Pressable disabled={!!busyId} style={[styles.action, styles.secondaryAction, { flex: 1 }]} onPress={() => void cancel(entry)}>
-                  <Text style={styles.secondaryText}>Скасувати запит</Text>
-                </Pressable>
-              )}
-            </View>
-          </View>
+
+            {tab === 'incoming' && (
+              <View style={styles.actions}>
+                <PixelButton small title="ПРИЙНЯТИ" icon="check" variant="cyan" style={{ flex: 1 }} loading={busy} onPress={() => void accept(entry)} />
+                <IconButton icon="close" label={`Відхилити запит від ${entry.profile.name}`} color={C.red} border={C.red} size={50} onPress={() => void decline(entry)} />
+              </View>
+            )}
+            {tab === 'friends' && (
+              <View style={styles.actions}>
+                <PixelButton small title="НАПИСАТИ" icon="chat" variant="outline" style={{ flex: 1 }} onPress={() => goChat(entry.profile.id)} />
+                <IconButton icon="trash" label={`Видалити ${entry.profile.name} з друзів`} color={C.red} border={C.red} size={50} onPress={() => remove(entry)} />
+              </View>
+            )}
+            {tab === 'sent' && (
+              <PixelButton small title="СКАСУВАТИ ЗАПИТ" icon="close" variant="danger" loading={busy} onPress={() => void cancel(entry)} />
+            )}
+          </Panel>
         );
       })}
+
+      <DotTrail count={13} active={6} style={{ marginTop: 26, marginBottom: 22 }} />
+      <PixelButton title="ЗНАЙТИ ГРАВЦІВ" icon="search" variant="outline" color={C.yellow} onPress={() => router.push('/(tabs)/students')} />
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { paddingHorizontal: 20, paddingTop: 55, paddingBottom: 50 },
-  backButton: { flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 25 },
-  backLabel: { fontSize: 16, fontWeight: '600' },
-  title: { fontSize: 27, fontWeight: '800', marginBottom: 9 },
-  subtitle: { fontSize: 14, lineHeight: 21, marginBottom: 18 },
-  tabs: { flexDirection: 'row', gap: 7, marginBottom: 20 },
-  tab: { flex: 1, paddingVertical: 12, paddingHorizontal: 4, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
-  tabText: { fontSize: 11, fontWeight: '800', textAlign: 'center' },
-  card: { borderRadius: 22, padding: 16, marginBottom: 14 },
-  studentRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  avatar: { width: 55, height: 55, borderRadius: 18, backgroundColor: '#EEE9FF', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  avatarImage: { width: 55, height: 55 },
-  avatarText: { fontSize: 18, fontWeight: '800', color: '#654AC6' },
-  studentName: { fontSize: 16, fontWeight: '800', marginBottom: 5 },
-  university: { fontSize: 12, lineHeight: 17 },
-  status: { color: '#8265F5', fontSize: 12, fontWeight: '700', marginTop: 7 },
-  actions: { flexDirection: 'row', gap: 9, marginTop: 16 },
-  action: { flex: 1, borderRadius: 13, paddingVertical: 12, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 7 },
-  primaryAction: { backgroundColor: '#8265F5' },
-  secondaryAction: { backgroundColor: '#EEE9FF' },
-  primaryText: { color: '#FFFFFF', fontWeight: '700', fontSize: 13 },
-  secondaryText: { color: '#654AC6', fontWeight: '700', fontSize: 13 },
-  emptyCard: { borderRadius: 22, padding: 25, alignItems: 'center', gap: 14 },
-  emptyTitle: { fontSize: 19, fontWeight: '800', textAlign: 'center' },
-  emptyDescription: { fontSize: 13, lineHeight: 20, textAlign: 'center' },
-  primaryButton: { backgroundColor: '#8265F5', borderRadius: 15, paddingVertical: 13, paddingHorizontal: 20, marginTop: 5 },
+  page: { paddingHorizontal: 18 },
+  tabs: { flexDirection: 'row', gap: 8, marginBottom: 18 },
+  tab: { flex: 1, borderWidth: 3, alignItems: 'center', paddingVertical: 10, gap: 6 },
+  tabLabel: { fontFamily: F.bodyBold, fontSize: 11, letterSpacing: 1 },
+  tabCount: { fontFamily: F.display, fontSize: 14 },
+  person: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  actions: { flexDirection: 'row', gap: 10, alignItems: 'center' },
 });

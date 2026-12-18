@@ -1,18 +1,34 @@
-import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
-import { Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, useColorScheme, View } from 'react-native';
+import { useCallback, useMemo, useState } from 'react';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { PixelIcon } from '../../components/arcade/pixel';
+import { accentFor, C, F } from '../../components/arcade/theme';
+import { Avatar, DottedLine, Empty, PixelButton, PixelInput, T } from '../../components/arcade/ui';
 import { friendlyError } from '../../lib/friends';
 import { getMyId, loadConversations, messagePreview, subscribeToMessages, type Conversation } from '../../lib/messages';
 
+// Час для списку: сьогодні — годину, вчора — «Вчора», цього тижня — день, інакше дату.
+function shortTime(iso: string) {
+  const date = new Date(iso);
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const day = 86_400_000;
+  if (date.getTime() >= startOfToday) return date.toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
+  if (date.getTime() >= startOfToday - day) return 'Вчора';
+  if (date.getTime() >= startOfToday - 6 * day) {
+    const s = date.toLocaleDateString('uk-UA', { weekday: 'short' });
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  }
+  return date.toLocaleDateString('uk-UA', { day: '2-digit', month: '2-digit' });
+}
+
+// 07 ЧАТИ: список розмов із непрочитаними.
 export default function ChatsScreen() {
-  const dark = useColorScheme() === 'dark';
-  const bg = dark ? '#101827' : '#F5F7FC';
-  const surface = dark ? '#1D2A40' : '#FFFFFF';
-  const fg = dark ? '#FFFFFF' : '#252047';
-  const muted = dark ? '#C8D3E5' : '#686184';
+  const insets = useSafeAreaInsets();
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [me, setMe] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
@@ -33,8 +49,7 @@ export default function ChatsScreen() {
   useFocusEffect(useCallback(() => {
     void load();
     // Нове повідомлення, прочитання чи видалення — оновлюємо список.
-    const unsubscribe = subscribeToMessages(() => { void load(); });
-    return unsubscribe;
+    return subscribeToMessages(() => { void load(); });
   }, [load]));
 
   const refresh = async () => {
@@ -43,71 +58,77 @@ export default function ChatsScreen() {
     setRefreshing(false);
   };
 
+  const shown = useMemo(() => {
+    const q = query.trim().toLocaleLowerCase('uk');
+    if (!q) return conversations;
+    return conversations.filter(c => `${c.partner.name} ${messagePreview(c.last)}`.toLocaleLowerCase('uk').includes(q));
+  }, [conversations, query]);
+
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: bg }}
-      contentContainerStyle={styles.page}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor="#8265F5" />}
-    >
-      <Text style={styles.brand}>DIGITAL CAMPUS</Text>
-      <Text style={[styles.title, { color: fg }]}>Повідомлення 💬</Text>
-      <Text style={[styles.subtitle, { color: muted }]}>Твої розмови зі студентами</Text>
-      {!!error && <Text style={styles.error}>{error}</Text>}
-      {conversations.length > 0 ? conversations.map(({ partner, last, unread }) => (
-        <Pressable key={partner.id} style={[styles.item, { backgroundColor: surface }]} onPress={() => router.push({ pathname: '/chat/[id]', params: { id: partner.id } })}>
-          <View style={styles.avatar}>
-            {partner.avatar_url
-              ? <Image source={{ uri: partner.avatar_url }} style={styles.avatarImage} />
-              : <Text style={styles.avatarText}>{partner.name.charAt(0).toUpperCase()}</Text>}
-          </View>
-          <View style={styles.itemContent}>
-            <View style={styles.itemHeader}>
-              <Text numberOfLines={1} style={[styles.name, { color: fg }]}>{partner.name}</Text>
-              <Text style={[styles.time, { color: unread > 0 ? '#ED5571' : muted }]}>{new Date(last.created_at).toLocaleDateString('uk-UA', { day: '2-digit', month: '2-digit' })}</Text>
+    <View style={{ flex: 1, backgroundColor: C.bg }}>
+      <ScrollView
+        contentContainerStyle={[styles.page, { paddingTop: insets.top + 18 }]}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor={C.yellow} />}
+      >
+        <T v="title" style={{ marginBottom: 18 }}>ЧАТИ</T>
+        <PixelInput icon="search" placeholder="Пошук у чатах" value={query} onChangeText={setQuery} autoCorrect={false} style={{ marginBottom: 12 }} />
+        {!!error && <T v="small" color={C.red} style={{ marginBottom: 10 }}>{error}</T>}
+
+        {shown.map(({ partner, last, unread }) => {
+          const voice = !last.body && !!last.audio_path;
+          return (
+            <View key={partner.id}>
+              <Pressable
+                style={({ pressed }) => [styles.item, pressed && { opacity: 0.7 }]}
+                onPress={() => router.push({ pathname: '/chat/[id]', params: { id: partner.id } })}
+                accessibilityRole="button"
+                accessibilityLabel={`Чат з ${partner.name}${unread ? `, ${unread} непрочитаних` : ''}`}
+              >
+                <Avatar name={partner.name} url={partner.avatar_url} color={accentFor(partner.id)} size={50} />
+                <View style={{ flex: 1, gap: 4 }}>
+                  <View style={styles.itemHead}>
+                    <T v="bold" numberOfLines={1} style={{ flex: 1 }}>{partner.name}</T>
+                    <Text style={[styles.time, { color: unread ? C.yellow : C.dim }]}>{shortTime(last.created_at)}</Text>
+                  </View>
+                  <View style={styles.itemHead}>
+                    {voice && <PixelIcon name="mic" color={C.cyan} size={12} />}
+                    <T v={unread ? 'bold' : 'small'} color={unread ? C.text : C.muted} numberOfLines={1} style={{ flex: 1, fontSize: 15 }}>
+                      {last.sender_id === me ? 'Ти: ' : ''}{voice ? 'Голосове' : messagePreview(last)}
+                    </T>
+                    {unread > 0 && <View style={styles.badge}><Text style={styles.badgeText}>{unread > 99 ? '99+' : unread}</Text></View>}
+                  </View>
+                </View>
+              </Pressable>
+              <DottedLine />
             </View>
-            <Text numberOfLines={1} style={[styles.preview, { color: unread > 0 ? fg : muted, fontWeight: unread > 0 ? '700' : '400' }]}>
-              {last.sender_id === me ? 'Ти: ' : ''}{messagePreview(last)}
-            </Text>
-          </View>
-          {unread > 0
-            ? <View style={styles.badge}><Text style={styles.badgeText}>{unread > 99 ? '99+' : unread}</Text></View>
-            : <Ionicons name="chevron-forward" size={18} color={muted} />}
-        </Pressable>
-      )) : (
-        <View style={[styles.empty, { backgroundColor: surface }]}>
-          <Ionicons name="chatbubbles-outline" size={52} color="#8265F5" />
-          <Text style={[styles.emptyTitle, { color: fg }]}>{loading ? 'Завантаження...' : 'Поки немає розмов'}</Text>
-          <Text style={[styles.emptyText, { color: muted }]}>Відкрий анкету студента й натисни «Написати студенту», щоб розпочати чат.</Text>
-          <Pressable style={styles.button} onPress={() => router.push('/(tabs)/students')}>
-            <Ionicons name="people-outline" size={19} color="#FFFFFF" />
-            <Text style={styles.buttonText}>Знайти студентів</Text>
-          </Pressable>
-        </View>
-      )}
-    </ScrollView>
+          );
+        })}
+
+        {!loading && conversations.length === 0 && (
+          <Empty icon="chat" title="ПОКИ НЕМАЄ РОЗМОВ" text="Відкрий профіль студента й натисни «Написати», щоб почати чат.">
+            <PixelButton title="ЗНАЙТИ ГРАВЦІВ" icon="search" onPress={() => router.push('/(tabs)/students')} />
+          </Empty>
+        )}
+        {!loading && conversations.length > 0 && shown.length === 0 && <T v="small" style={{ marginTop: 20, textAlign: 'center' }}>Нічого не знайдено</T>}
+      </ScrollView>
+
+      <Pressable style={styles.fab} onPress={() => router.push('/(tabs)/students')} accessibilityRole="button" accessibilityLabel="Новий чат: знайти студента">
+        <PixelIcon name="plus" color={C.black} size={27} />
+      </Pressable>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  page: { paddingTop: 55, paddingHorizontal: 22, paddingBottom: 40 },
-  brand: { color: '#8265F5', fontWeight: '800', letterSpacing: 2, fontSize: 12, marginBottom: 10 },
-  title: { fontSize: 28, fontWeight: '800', marginBottom: 7 },
-  subtitle: { fontSize: 14, marginBottom: 25 },
-  error: { color: '#ED5571', fontSize: 13, marginBottom: 15 },
-  item: { borderRadius: 20, padding: 14, flexDirection: 'row', alignItems: 'center', marginBottom: 12, gap: 12 },
-  avatar: { width: 56, height: 56, backgroundColor: '#EEE9FF', borderRadius: 18, justifyContent: 'center', alignItems: 'center', overflow: 'hidden' },
-  avatarImage: { width: '100%', height: '100%' },
-  avatarText: { fontSize: 24, fontWeight: '800', color: '#654AC6' },
-  itemContent: { flex: 1 },
-  itemHeader: { flexDirection: 'row', justifyContent: 'space-between', gap: 8, alignItems: 'center', marginBottom: 5 },
-  name: { fontSize: 16, fontWeight: '800', flex: 1 },
-  time: { fontSize: 11 },
-  preview: { fontSize: 13 },
-  badge: { minWidth: 22, height: 22, borderRadius: 11, paddingHorizontal: 6, backgroundColor: '#ED5571', alignItems: 'center', justifyContent: 'center' },
-  badgeText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
-  empty: { padding: 25, borderRadius: 24, alignItems: 'center', marginTop: 24, gap: 13 },
-  emptyTitle: { fontSize: 19, fontWeight: '800', textAlign: 'center' },
-  emptyText: { fontSize: 13, textAlign: 'center', lineHeight: 20 },
-  button: { backgroundColor: '#8265F5', paddingHorizontal: 20, paddingVertical: 14, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 8 },
-  buttonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  page: { paddingHorizontal: 18, paddingBottom: 110 },
+  item: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14 },
+  itemHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  time: { fontFamily: F.bodyBold, fontSize: 11 },
+  badge: { backgroundColor: C.pink, minWidth: 22, height: 22, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  badgeText: { fontFamily: F.bodyBold, fontSize: 12, color: C.black },
+  fab: {
+    position: 'absolute', right: 20, bottom: 20, width: 62, height: 62, backgroundColor: C.yellow,
+    alignItems: 'center', justifyContent: 'center', borderRightWidth: 5, borderBottomWidth: 6, borderColor: '#9C7F00',
+  },
 });

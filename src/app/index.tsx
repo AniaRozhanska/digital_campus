@@ -1,226 +1,53 @@
-
 import { router } from 'expo-router';
-import { LinearGradient } from 'expo-linear-gradient';
-import {
-  View,
-  Text,
-  Pressable,
-  StyleSheet,
-  useColorScheme,
-  StatusBar,
-} from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Blink, CoinRun, DropLetters, Float, Rise, Starfield } from '../components/arcade/intro';
+import { GradCap } from '../components/arcade/pixel';
+import { C, F } from '../components/arcade/theme';
+import { Girder, PixelButton, T } from '../components/arcade/ui';
 
-export default function HomeScreen() {
-  const colorScheme = useColorScheme();
-  const isDark = colorScheme === 'dark';
-
-  const backgroundColors = isDark
-    ? (['#101827', '#242052', '#49369B'] as const)
-    : (['#F5F7FF', '#E8E5FF', '#D5E4FF'] as const);
-
-  const textColor = isDark ? '#FFFFFF' : '#252047';
-
+// 01 СТАРТ: заставка з анімацією. «Нова гра» — реєстрація, «Продовжити» — вхід.
+export default function StartScreen() {
+  const insets = useSafeAreaInsets();
   return (
-    <LinearGradient
-      colors={backgroundColors}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 1, y: 1 }}
-      style={styles.container}
-    >
-      <StatusBar
-        barStyle={isDark ? 'light-content' : 'dark-content'}
-      />
+    <View style={[styles.screen, { paddingTop: insets.top + 30, paddingBottom: insets.bottom + 16 }]}>
+      <Starfield count={46} />
 
-      <View style={styles.circleTop} />
-      <View style={styles.circleBottom} />
+      <Rise delay={100} distance={-20}>
+        <T v="tiny" style={styles.top}>
+          <Text style={{ color: C.red }}>1UP </Text>МОБІЛЬНИЙ ЗАСТОСУНОК ДЛЯ СТУДЕНТІВ
+        </T>
+      </Rise>
 
-      <View style={styles.content}>
-        <LinearGradient
-          colors={['#9575FF', '#536BFF']}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.logo}
-        >
-          <Text style={styles.logoEmoji}>🎓</Text>
-        </LinearGradient>
-
-        <Text style={[styles.brand, { color: textColor }]}>
-          IT College
-        </Text>
-
-        <Text style={styles.brandAccent}>
-          Student
-        </Text>
-
-        <Text style={[styles.tagline, { color: textColor }]}>
-          Твій коледж. Твої люди.
-          {'\n'}
-          Твоє місто.
-        </Text>
-
-        <Text
-          style={[
-            styles.description,
-            { color: isDark ? '#D5D3EF' : '#686184' },
-          ]}
-        >
-          Знаходь нових друзів, відкривай цікаві місця
-          та досліджуй студентський Львів.
-        </Text>
+      <View style={styles.center}>
+        <Float delay={200}><GradCap pixel={6} /></Float>
+        <View style={{ alignItems: 'center', marginTop: 34 }}>
+          <DropLetters text="DIGITAL" startDelay={700} style={[styles.logo, { color: C.yellow, textShadowColor: C.red }]} />
+          <DropLetters text="CAMPUS" startDelay={1300} style={[styles.logo, { color: C.cyan, textShadowColor: C.blue }]} />
+        </View>
+        <Rise delay={2000}>
+          <T v="bold" style={styles.tagline}>Знаходь друзів, місця{'\n'}й однодумців у Львові</T>
+        </Rise>
+        <CoinRun mascot="byte" style={{ alignSelf: 'stretch', marginTop: 22 }} />
       </View>
 
-      <View style={styles.footer}>
-        <Pressable
-          onPress={() => router.push('/register')}
-          style={({ pressed }) => [
-            styles.buttonWrapper,
-            { opacity: pressed ? 0.85 : 1 },
-          ]}
-        >
-          <LinearGradient
-            colors={['#9471FF', '#536BFF']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0 }}
-            style={styles.button}
-          >
-            <Text style={styles.buttonText}>
-              Розпочати
-            </Text>
-            <Text style={styles.arrow}>→</Text>
-          </LinearGradient>
-        </Pressable>
-
-        <Text
-          style={[
-            styles.footerText,
-            { color: isDark ? '#D5D3EF' : '#686184' },
-          ]}
-        >
-          Твій студентський простір починається тут
-        </Text>
+      <View style={{ gap: 16 }}>
+        <Rise delay={2200}><PixelButton title="НОВА ГРА" icon="plus" onPress={() => router.push('/register')} /></Rise>
+        <Rise delay={2350}><PixelButton title="ПРОДОВЖИТИ" icon="play" variant="outline" onPress={() => router.push('/login')} /></Rise>
+        <Rise delay={2500}><T v="small" style={{ textAlign: 'center' }}>Нова гра — реєстрація · Продовжити — вхід</T></Rise>
+        <Blink delay={2700}><T v="label" color={C.pink} style={{ textAlign: 'center', marginTop: 8 }}>ГРАВЕЦЬ 1 — ГОТОВИЙ</T></Blink>
       </View>
-    </LinearGradient>
+
+      <Girder style={styles.girder} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    paddingHorizontal: 28,
-    overflow: 'hidden',
-  },
-
-  circleTop: {
-    position: 'absolute',
-    width: 300,
-    height: 300,
-    borderRadius: 150,
-    backgroundColor: '#9471FF',
-    opacity: 0.12,
-    top: -100,
-    right: -120,
-  },
-
-  circleBottom: {
-    position: 'absolute',
-    width: 260,
-    height: 260,
-    borderRadius: 130,
-    backgroundColor: '#536BFF',
-    opacity: 0.12,
-    bottom: -90,
-    left: -120,
-  },
-
-  content: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingTop: 50,
-  },
-
-  logo: {
-    width: 112,
-    height: 112,
-    borderRadius: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 34,
-    shadowColor: '#7056E8',
-    shadowOpacity: 0.3,
-    shadowRadius: 20,
-    shadowOffset: { width: 0, height: 10 },
-    elevation: 8,
-  },
-
-  logoEmoji: {
-    fontSize: 56,
-  },
-
-  brand: {
-    fontSize: 43,
-    fontWeight: '800',
-    letterSpacing: -1.5,
-    textAlign: 'center',
-  },
-
-  brandAccent: {
-    fontSize: 43,
-    fontWeight: '800',
-    letterSpacing: -1.5,
-    color: '#8265F5',
-    marginBottom: 24,
-  },
-
-  tagline: {
-    fontSize: 21,
-    fontWeight: '700',
-    textAlign: 'center',
-    lineHeight: 31,
-    marginBottom: 18,
-  },
-
-  description: {
-    fontSize: 15,
-    textAlign: 'center',
-    lineHeight: 24,
-    maxWidth: 310,
-  },
-
-  footer: {
-    paddingBottom: 48,
-    alignItems: 'center',
-  },
-
-  buttonWrapper: {
-    width: '100%',
-    borderRadius: 18,
-    overflow: 'hidden',
-  },
-
-  button: {
-    height: 60,
-    borderRadius: 18,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 16,
-  },
-
-  buttonText: {
-    color: '#FFFFFF',
-    fontSize: 18,
-    fontWeight: '700',
-  },
-
-  arrow: {
-    color: '#FFFFFF',
-    fontSize: 25,
-  },
-
-  footerText: {
-    fontSize: 12,
-    textAlign: 'center',
-    marginTop: 20,
-  },
+  screen: { flex: 1, backgroundColor: C.bg, paddingHorizontal: 24 },
+  top: { textAlign: 'center' },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  logo: { fontFamily: F.pixel, fontSize: 30, lineHeight: 40, textShadowOffset: { width: 3, height: 3 }, textShadowRadius: 0 },
+  tagline: { textAlign: 'center', marginTop: 22, fontSize: 15, lineHeight: 22 },
+  girder: { marginTop: 24, marginHorizontal: -24 },
 });

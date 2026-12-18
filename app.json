@@ -1,23 +1,32 @@
 {
   "expo": {
-    "name": "it-college-student",
+    "name": "Digital Campus",
     "slug": "it-college-student",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "itcollegestudent",
-    "userInterfaceStyle": "automatic",
+    "userInterfaceStyle": "dark",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/expo.icon",
+      "bundleIdentifier": "ua.itcollege.digitalcampus",
+      "supportsTablet": false
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#07071A",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "ua.itcollege.digitalcampus",
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+      ]
     },
     "web": {
       "output": "server",
@@ -28,16 +37,56 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
+          "backgroundColor": "#07071A",
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 76
         }
       ],
-      "expo-audio"
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Digital Campus використовує мікрофон, щоб ти могла записувати голосові повідомлення в чаті."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Digital Campus відкриває фото, щоб ти могла поставити аватар або надіслати фото в чат.",
+          "cameraPermission": false
+        }
+      ],
+      "expo-asset",
+      "expo-image",
+      "expo-status-bar",
+      "expo-web-browser",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Digital Campus використовує камеру, щоб сканувати QR-картки студентів і додавати друзів.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Digital Campus перевіряє, що ти поруч із місцем, лише коли ти натискаєш «Я тут» у кампус-квесті."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
-    }
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "b401351c-8f99-4fa9-a0b5-a607f474debd"
+      }
+    },
+    "owner": "anna_itcollege"
   }
 }

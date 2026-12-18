@@ -1,205 +1,312 @@
-import React, { useMemo, useState, useEffect } from 'react';
-import { View, Text, TextInput, ScrollView, Pressable, StyleSheet, useColorScheme, Linking, Alert, Modal } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Ionicons } from '@expo/vector-icons';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Linking, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { WebView } from 'react-native-webview';
+import { GoogleMap } from '../../components/arcade/map-view';
+import { PixelIcon } from '../../components/arcade/pixel';
+import { CATEGORY_STYLE } from '../../components/arcade/place-style';
+import { C } from '../../components/arcade/theme';
+import { Chip, DottedLine, Empty, IconButton, PixelButton, PixelInput, T } from '../../components/arcade/ui';
+import { googleEmbedUrl, matchScore, searchLviv, type FoundPlace } from '../../lib/place-search';
+import { friendlyError } from '../../lib/friends';
+import { CATEGORIES, PLACES, placeById, type Category, type Place } from '../../lib/places';
+import { checkInAt } from '../../lib/quest';
 
-type Category = 'Кафе' | 'Навчання' | 'Відпочинок' | 'Спорт';
-type Place = { id: string; name: string; category: Category; address: string; description: string; source: string; icon: keyof typeof Ionicons.glyphMap; };
-
-// Назви та адреси взяті з lviv.travel та перевірених картографічних довідників (листопад 2026).
-// Графік, ціни, доступність місць і зручностей навмисно не заявляються без поточної перевірки.
-const PLACES: Place[] = [
-  { id: 'coffee-mine', name: 'Львівська копальня кави', category: 'Кафе', address: 'пл. Ринок, 10, Львів', description: 'Кав’ярня з тематичним підземним простором у центрі міста.', source: 'https://lviv.travel/ua/news/kaviarni-lvova', icon: 'cafe-outline' },
-  { id: 'grand-cafe', name: 'Grand Cafe Leopolis', category: 'Кафе', address: 'пл. Ринок, 1, Львів', description: 'Кав’ярня на площі Ринок.', source: 'https://lviv.travel/ua/places/public-places', icon: 'cafe-outline' },
-  { id: 'old-lion', name: 'Книгарня-кав’ярня Старого Лева', category: 'Кафе', address: 'вул. Галицька, 17, Львів', description: 'Книги, кава та місце для спокійної зустрічі.', source: 'https://lviv.travel/ua/places/public-places/p/recommendation', icon: 'cafe-outline' },
-  { id: 'sense', name: 'Sense Hub Lviv', category: 'Навчання', address: 'пл. Ринок, 26, Львів', description: 'Простір для роботи й зустрічей. Умови доступу слід уточнити.', source: 'https://lviv.travel/ua/news/lviv-public-spaces-134', icon: 'laptop-outline' },
-  { id: 'urban', name: 'URBAN бібліотека', category: 'Навчання', address: 'вул. Устияновича, 4, Львів', description: 'Бібліотека, навчання, коворкінг та культурні події.', source: 'https://lviv.travel/ua/news/lviv-public-spaces-134', icon: 'book-outline' },
-  { id: 'molodvizh', name: 'МолоДвіжЦентр. Львів', category: 'Навчання', address: 'вул. Мирослава Скорика, 31, Львів', description: 'Молодіжний простір із зоною для навчання та подій.', source: 'https://lviv.travel/ua/news/lviv-public-spaces-134', icon: 'laptop-outline' },
-  { id: 'mediatheque', name: 'Львівська Медіатека', category: 'Навчання', address: 'вул. Мулярська, 2А, Львів', description: 'Бібліотечний простір для роботи, читання та заходів.', source: 'https://lviv.travel/ua/news/lviv-public-spaces-134', icon: 'book-outline' },
-  { id: 'stryiskyi', name: 'Стрийський парк', category: 'Відпочинок', address: 'вул. Стрийська / вул. Паркова, Львів', description: 'Великий міський парк для прогулянок і відпочинку.', source: 'https://www.touristinfo.lviv.ua/en/plan-trip/what_to_see/', icon: 'leaf-outline' },
-  { id: 'culture', name: 'Парк культури ім. Б. Хмельницького', category: 'Відпочинок', address: 'вул. Дмитра Вітовського, 51, Львів', description: 'Міський парк для прогулянок та активного дозвілля.', source: 'https://www.openstreetmap.org/search?query=Парк%20культури%20Львів', icon: 'leaf-outline' },
-  { id: 'pohulianka', name: 'Парк «Погулянка»', category: 'Відпочинок', address: 'Погулянка, Львів', description: 'Лісопаркова зона для прогулянок і бігу.', source: 'https://www.openstreetmap.org/search?query=Погулянка%20Львів', icon: 'leaf-outline' },
-  { id: 'eurosport', name: 'Спортивний комплекс «Євроспорт»', category: 'Спорт', address: 'пл. Євгена Петрушевича, 1, Львів', description: 'Спортивний комплекс із різними напрямами тренувань.', source: 'https://www.openstreetmap.org/search?query=Євроспорт%20Петрушевича%201%20Львів', icon: 'barbell-outline' },
-  { id: 'liga', name: 'Фітнес-клуб «Ліга»', category: 'Спорт', address: 'вул. Шафарика, 16А, Львів', description: 'Фітнес-клуб для тренувань. Послуги й абонементи уточнюй у клубі.', source: 'https://www.openstreetmap.org/search?query=Ліга%20Шафарика%2016А%20Львів', icon: 'barbell-outline' },
-];
 const STORAGE_KEY = '@digital_campus_saved_places_v1';
-const CATEGORIES: Array<'Усі' | Category> = ['Усі', 'Кафе', 'Навчання', 'Відпочинок', 'Спорт'];
-const buildMapHtml = (places: Place[], dark: boolean) => {
-  const data = JSON.stringify(places.map(({ id, name, address, category }) => ({ id, name, address, category }))).replace(/</g, '\\u003c');
-  return `<!DOCTYPE html><html lang="uk"><head><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <style>html,body,#map{height:100%;margin:0}body{background:${dark ? '#101827' : '#F5F7FF'};font-family:-apple-system,sans-serif} .leaflet-popup-content{font-size:14px} .marker{border:3px solid white;border-radius:50%;background:#8265F5;width:16px;height:16px;box-shadow:0 2px 8px #0005} #status{position:absolute;top:12px;left:12px;right:12px;z-index:1000;background:${dark ? '#1D2A40' : 'white'};color:${dark ? 'white' : '#252047'};padding:10px 12px;border-radius:12px;font-size:12px;box-shadow:0 2px 8px #0002;pointer-events:none}</style>
-  </head><body><div id="map"></div><div id="status">Завантаження карти та пошук координат…</div>
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script>
-    const places = ${data};
-    const status = document.getElementById('status');
-    function notify(type, payload) { window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify({type, ...payload})); }
-    if (!window.L) { status.textContent = 'Не вдалося завантажити карту. Перевір інтернет.'; }
-    else {
-      const map = L.map('map', {zoomControl:true}).setView([49.8397,24.0297], 12);
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution:'© OpenStreetMap contributors', maxZoom:19}).addTo(map);
-      const group = L.featureGroup().addTo(map);
-      const cache = {};
-      const icon = L.divIcon({className:'',html:'<div class="marker"></div>',iconSize:[22,22],iconAnchor:[11,11]});
-      async function locate(p) {
-        const q = p.name + ', ' + p.address + ', Україна';
-        const url = 'https://photon.komoot.io/api/?limit=5&q=' + encodeURIComponent(q);
-        try {
-          const response = await fetch(url);
-          if (!response.ok) return false;
-          const json = await response.json();
-          const matches = (json.features || []).filter(f => {
-            const c = f.geometry && f.geometry.coordinates;
-            return c && c[0] > 23.7 && c[0] < 24.4 && c[1] > 49.6 && c[1] < 50.1;
-          });
-          if (!matches.length) return false;
-          const f = matches[0];
-          const latlng = [f.geometry.coordinates[1], f.geometry.coordinates[0]];
-          const marker = L.marker(latlng,{icon}).addTo(group);
-          marker.on('click', () => notify('place', {id:p.id}));
-          marker.bindTooltip(p.name);
-          cache[p.id] = latlng;
-          return true;
-        } catch(e) { return false; }
-      }
-      async function load() {
-        let found=0;
-        for (const p of places) {
-          if (await locate(p)) found++;
-          status.textContent = 'Позначки: ' + found + ' із ' + places.length + '. Пошук координат…';
-          await new Promise(resolve => setTimeout(resolve, 250));
-        }
-        if (group.getLayers().length) map.fitBounds(group.getBounds().pad(0.12),{maxZoom:14});
-        status.textContent = found ? 'Показано ' + found + ' із ' + places.length + ' місць. Натисни позначку для деталей.' : 'Не вдалося визначити координати. Скористайся списком місць.';
-        notify('loaded',{found,total:places.length});
-      }
-      load();
-      window.focusPlace = function(id) { if (cache[id]) map.setView(cache[id],16); };
-    }
-  </script></body></html>`;
-};
 
+type MapTarget = { label: string; url: string };
+const CITY: MapTarget = { label: 'Львів', url: googleEmbedUrl({ query: 'Львів', zoom: 13 }) };
+const placeTarget = (p: Place): MapTarget => ({ label: p.name, url: googleEmbedUrl({ query: `${p.name}, ${p.address}` }) });
+
+const routeUrl = (q: string) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
+
+// 09 МАПА: карта Google, наші перевірені місця й пошук по всьому Львову за частиною назви.
 export default function MapScreen() {
   const insets = useSafeAreaInsets();
-  const dark = useColorScheme() === 'dark';
-  const bg = dark ? '#101827' : '#F5F7FF';
-  const surface = dark ? '#1D2A40' : '#FFFFFF';
-  const fg = dark ? '#FFFFFF' : '#252047';
-  const muted = dark ? '#B9C3D5' : '#686184';
+  const params = useLocalSearchParams<{ place?: string; category?: string; t?: string }>();
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<'Усі' | Category>('Усі');
   const [onlySaved, setOnlySaved] = useState(false);
   const [saved, setSaved] = useState<string[]>([]);
+  const [checkingIn, setCheckingIn] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [selected, setSelected] = useState<Place | null>(null);
-  const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
+  const [target, setTarget] = useState<MapTarget>(CITY);
+  const [found, setFound] = useState<FoundPlace[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState('');
+
   useEffect(() => {
     let active = true;
     AsyncStorage.getItem(STORAGE_KEY).then(raw => {
-      if (!active) return;
-      if (raw) { const parsed: unknown = JSON.parse(raw); if (Array.isArray(parsed)) setSaved(parsed.filter((x): x is string => typeof x === 'string')); }
+      if (!active || !raw) return;
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) setSaved(parsed.filter((x): x is string => typeof x === 'string'));
     }).catch(() => {}).finally(() => { if (active) setLoaded(true); });
     return () => { active = false; };
   }, []);
-  const filtered = useMemo(() => PLACES.filter(p => {
-    const search = query.trim().toLocaleLowerCase('uk-UA');
-    return (category === 'Усі' || p.category === category) && (!onlySaved || saved.includes(p.id)) &&
-      (!search || `${p.name} ${p.address} ${p.description} ${p.category}`.toLocaleLowerCase('uk-UA').includes(search));
-  }), [query, category, onlySaved, saved]);
-  const mapHtml = useMemo(() => buildMapHtml(filtered, dark), [filtered, dark]);
+
+  // Перехід з головної: «Заклад місяця» відкриває місце, бонус — категорію.
+  // Оновлюємо стан під час рендеру, коли змінилися параметри (рекомендований React спосіб замість ефекту).
+  const paramsKey = `${params.place ?? ''}|${params.category ?? ''}|${params.t ?? ''}`;
+  const [seenParams, setSeenParams] = useState('||');
+  if (paramsKey !== seenParams) {
+    setSeenParams(paramsKey);
+    const place = placeById(params.place);
+    if (place) {
+      setCategory('Усі');
+      setTarget({ label: place.name, url: googleEmbedUrl({ query: `${place.name}, ${place.address}` }) });
+      setSelected(place);
+    } else if (params.category && CATEGORIES.includes(params.category as Category)) {
+      setCategory(params.category as Category);
+      setOnlySaved(false);
+    }
+  }
+
+  // Пошук по Львову: чекаємо, поки користувач перестане друкувати, і скасовуємо застарілі запити.
+  const trimmed = query.trim();
+  useEffect(() => {
+    if (trimmed.length < 2) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setSearching(true);
+      setSearchError('');
+      searchLviv(trimmed, controller.signal)
+        .then(setFound)
+        .catch(e => { if (!controller.signal.aborted) { setFound([]); setSearchError(e instanceof Error ? e.message : 'Пошук недоступний'); } })
+        .finally(() => { if (!controller.signal.aborted) setSearching(false); });
+    }, 450);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [trimmed]);
+
+  const filtered = useMemo(() => PLACES
+    .filter(p => (category === 'Усі' || p.category === category) && (!onlySaved || saved.includes(p.id)))
+    .map(p => ({ p, score: matchScore(query, p.name, p.aliases ?? '', p.address, p.category) }))
+    .filter(x => x.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .map(x => x.p), [query, category, onlySaved, saved]);
+
+  // Не показуємо в «У Львові» те, що вже є в нашому списку.
+  const extra = useMemo(() => {
+    if (trimmed.length < 2) return [];
+    const ours = PLACES.map(p => p.name.toLocaleLowerCase('uk-UA'));
+    return found.filter(f => !ours.some(n => n.includes(f.name.toLocaleLowerCase('uk-UA')) || f.name.toLocaleLowerCase('uk-UA').includes(n)));
+  }, [found, trimmed]);
+
+  const showOnMap = (next: MapTarget) => {
+    setTarget(next);
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+  };
+
+  const openPlace = (p: Place) => {
+    setTarget(placeTarget(p));
+    setSelected(p);
+  };
+
   const toggleSaved = async (id: string) => {
     if (!loaded) return;
+    const previous = saved;
     const next = saved.includes(id) ? saved.filter(x => x !== id) : [...saved, id];
     setSaved(next);
     try { await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)); }
-    catch { setSaved(saved); Alert.alert('Помилка', 'Не вдалося зберегти обране.'); }
+    catch { setSaved(previous); Alert.alert('Помилка', 'Не вдалося зберегти обране.'); }
   };
+
   const openUrl = async (url: string) => {
     try { await Linking.openURL(url); }
     catch { Alert.alert('Помилка', 'Не вдалося відкрити посилання.'); }
   };
-  const openMap = (p: Place) => openUrl(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${p.name}, ${p.address}`)}`);
+
+
+  // «Я тут»: відмітка для кампус-квесту, працює лише поруч із місцем.
+  const checkIn = async (place: Place) => {
+    if (checkingIn) return;
+    setCheckingIn(true);
+    try {
+      const result = await checkInAt(place);
+      if (result.ok) {
+        Alert.alert('Відмітку зараховано! ✓', `Ти за ${result.distance} м від місця. Глянь прогрес у кампус-квесті.`, [
+          { text: 'Добре', style: 'cancel' },
+          { text: 'До квесту', onPress: () => { setSelected(null); router.push('/quest'); } },
+        ]);
+      } else {
+        const km = result.distance >= 1000 ? `${(result.distance / 1000).toFixed(1)} км` : `${result.distance} м`;
+        Alert.alert('Ще не тут', `До місця ${km}. Підійди ближче (до 300 м) і спробуй знову.`);
+      }
+    } catch (e) {
+      Alert.alert('Не вдалося відмітитися', friendlyError(e));
+    } finally {
+      setCheckingIn(false);
+    }
+  };
+
   return (
-    <View style={{ flex: 1, backgroundColor: bg }}>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingTop: insets.top + 18, paddingBottom: 115, paddingHorizontal: 18 }}>
-        <View style={styles.headingRow}>
-          <View style={{ flex: 1 }}><Text style={[styles.title, { color: fg }]}>Місця Львова 📍</Text><Text style={[styles.subtitle, { color: muted }]}>Реальні локації для студентів</Text></View>
-          <Pressable accessibilityLabel="Показати збережені місця" onPress={() => setOnlySaved(v => !v)} style={[styles.favoriteButton, { backgroundColor: onlySaved ? '#8265F5' : surface }]}><Ionicons name={onlySaved ? 'bookmark' : 'bookmark-outline'} size={23} color={onlySaved ? '#FFFFFF' : '#8265F5'} /></Pressable>
+    <View style={{ flex: 1, backgroundColor: C.bg }}>
+      <ScrollView ref={scrollRef} keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.page, { paddingTop: insets.top + 18 }]}>
+        <View style={styles.head}>
+          <T v="title" style={{ flex: 1 }}>МІСЦЯ</T>
+          <T v="label" color={C.orange}>ЛЬВІВ</T>
+          <IconButton
+            icon="star"
+            label={onlySaved ? 'Показати всі місця' : 'Показати лише улюблені'}
+            color={onlySaved ? C.black : C.yellow}
+            border={C.yellow}
+            filled={onlySaved}
+            onPress={() => setOnlySaved(v => !v)}
+          />
         </View>
-        <View style={[styles.search, { backgroundColor: surface }]}><Ionicons name="search" size={21} color={muted} /><TextInput placeholder="Знайти місце або адресу" placeholderTextColor={muted} value={query} onChangeText={setQuery} style={{ flex: 1, color: fg, fontSize: 15 }} autoCorrect={false} /></View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -18 }} contentContainerStyle={{ paddingHorizontal: 18, gap: 9, paddingBottom: 8 }}>
-          {CATEGORIES.map(c => <Pressable key={c} onPress={() => setCategory(c)} style={[styles.chip, { backgroundColor: category === c ? '#8265F5' : surface }]}><Text style={{ color: category === c ? '#FFFFFF' : fg, fontWeight: '700' }}>{c}</Text></Pressable>)}
+
+        <PixelInput
+          icon="search"
+          placeholder="Кафе, університет, «політех», «копальня»…"
+          value={query}
+          onChangeText={setQuery}
+          autoCorrect={false}
+          returnKeyType="search"
+          style={{ marginBottom: 14 }}
+        />
+
+        <PixelButton title="КУДИ ПІТИ ПОЇСТИ?" icon="cup" variant="pink" style={{ marginBottom: 14 }} onPress={() => router.push('/food')} />
+
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipsScroll} contentContainerStyle={styles.chips}>
+          {CATEGORIES.map(c => <Chip key={c} label={c} active={category === c} color={C.orange} onPress={() => setCategory(c)} />)}
         </ScrollView>
-        <View style={{ flexDirection: 'row', gap: 10, marginTop: 12, marginBottom: 10 }}>
-          {(['list', 'map'] as const).map(mode => (
-            <Pressable key={mode} onPress={() => setViewMode(mode)} style={{ flex: 1, paddingVertical: 12, borderRadius: 14, alignItems: 'center', backgroundColor: viewMode === mode ? '#8265F5' : surface }}>
-              <Text style={{ color: viewMode === mode ? '#FFFFFF' : fg, fontWeight: '800' }}>{mode === 'list' ? '☰  Список' : '📍  Карта'}</Text>
-            </Pressable>
-          ))}
-        </View>
-        {viewMode === 'map' && (
-          <View style={{ height: 440, borderRadius: 20, overflow: 'hidden', marginBottom: 14, backgroundColor: surface }}>
-            <WebView
-              originWhitelist={['*']}
-              source={{ html: mapHtml, baseUrl: 'https://localhost/' }}
-              javaScriptEnabled
-              domStorageEnabled
-              onMessage={event => {
-                try {
-                  const msg: { type?: string; id?: string } = JSON.parse(event.nativeEvent.data);
-                  if (msg.type === 'place' && msg.id) {
-                    const place = filtered.find(p => p.id === msg.id);
-                    if (place) setSelected(place);
-                  }
-                } catch { /* Ignore invalid messages from map */ }
-              }}
-              onError={() => Alert.alert('Карта недоступна', 'Перевір інтернет або скористайся списком місць.')}
-            />
+
+        <View style={styles.mapFrame}>
+          <View style={styles.mapInner}>
+            <GoogleMap url={target.url} onError={() => Alert.alert('Карта недоступна', 'Перевір інтернет або скористайся списком місць.')} />
           </View>
+          <View style={styles.mapBar}>
+            <PixelIcon name="pin" color={C.cyan} size={14} />
+            <T v="small" color={C.text} numberOfLines={1} style={{ flex: 1 }}>{target.label}</T>
+            {target !== CITY && (
+              <Pressable onPress={() => setTarget(CITY)} hitSlop={10} accessibilityRole="button" accessibilityLabel="Показати весь Львів">
+                <T v="tiny" color={C.yellow}>ВЕСЬ ЛЬВІВ</T>
+              </Pressable>
+            )}
+          </View>
+        </View>
+
+        <T v="tiny" style={{ marginBottom: 6 }}>{onlySaved ? 'УЛЮБЛЕНІ' : trimmed ? 'ЗБІГИ В ПЕРЕВІРЕНИХ' : 'ПЕРЕВІРЕНІ ЛОКАЦІЇ'} · {filtered.length}</T>
+
+        {filtered.length === 0 && !trimmed && <Empty icon="pin" title="НІЧОГО НЕМАЄ" text={onlySaved ? 'Натисни ★ біля місця, щоб додати його в улюблені.' : 'Спробуй іншу категорію.'} />}
+        {filtered.length === 0 && !!trimmed && <T v="small" style={{ marginVertical: 8 }}>У перевіреному списку немає збігів — дивись результати по всьому Львову нижче.</T>}
+
+        {filtered.map(p => {
+          const s = CATEGORY_STYLE[p.category];
+          const isSaved = saved.includes(p.id);
+          return (
+            <View key={p.id}>
+              <View style={styles.place}>
+                <Pressable style={styles.placeMain} onPress={() => openPlace(p)} accessibilityRole="button" accessibilityLabel={`${p.name}, ${p.address}`}>
+                  <View style={[styles.placeIcon, { borderColor: s.color }]}><PixelIcon name={s.icon} color={s.color} size={22} /></View>
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <T v="bold">{p.name}</T>
+                    <T v="small" numberOfLines={1}>{p.address.replace(/, Львів$/, '')}</T>
+                  </View>
+                </Pressable>
+                <Pressable onPress={() => void toggleSaved(p.id)} hitSlop={10} style={styles.star} accessibilityRole="button" accessibilityLabel={isSaved ? 'Прибрати з улюблених' : 'Додати в улюблені'} accessibilityState={{ selected: isSaved }}>
+                  <PixelIcon name="star" color={isSaved ? C.yellow : '#3A3A7A'} size={22} />
+                </Pressable>
+              </View>
+              <DottedLine />
+            </View>
+          );
+        })}
+
+        {trimmed.length >= 2 && !onlySaved && (
+          <>
+            <View style={styles.sectionHead}>
+              <T v="tiny" color={C.pink}>У ЛЬВОВІ · OPENSTREETMAP</T>
+              {searching && <ActivityIndicator color={C.pink} size="small" />}
+            </View>
+            {!!searchError && <T v="small" color={C.red}>{searchError}</T>}
+            {!searching && !searchError && extra.length === 0 && <T v="small">Нічого не знайдено. Спробуй інше слово або частину назви.</T>}
+            {extra.filter(f => category === 'Усі' || f.kind === category).map(f => {
+              const s = CATEGORY_STYLE[f.kind];
+              return (
+                <View key={f.id}>
+                  <View style={styles.place}>
+                    <Pressable style={styles.placeMain} onPress={() => showOnMap({ label: f.name, url: googleEmbedUrl({ lat: f.lat, lon: f.lon, zoom: 17 }) })} accessibilityRole="button" accessibilityLabel={`Показати на карті: ${f.name}`}>
+                      <View style={[styles.placeIcon, { borderColor: s.color }]}><PixelIcon name={s.icon} color={s.color} size={22} /></View>
+                      <View style={{ flex: 1, gap: 3 }}>
+                        <T v="bold">{f.name}</T>
+                        <T v="small" numberOfLines={1}>{f.address}</T>
+                      </View>
+                    </Pressable>
+                    <Pressable onPress={() => void openUrl(routeUrl(`${f.lat},${f.lon}`))} hitSlop={10} style={styles.star} accessibilityRole="button" accessibilityLabel={`Маршрут до ${f.name}`}>
+                      <PixelIcon name="route" color={C.cyan} size={22} />
+                    </Pressable>
+                  </View>
+                  <DottedLine />
+                </View>
+              );
+            })}
+          </>
         )}
-        <View style={styles.countRow}><Text style={{ color: muted, fontSize: 13 }}>{onlySaved ? 'Обрані місця' : 'Перевірені локації'} · {filtered.length}</Text><Pressable onPress={() => openUrl('https://www.openstreetmap.org/#map=13/49.8397/24.0297')} style={styles.mapLink}><Ionicons name="map-outline" size={17} color="#8265F5" /><Text style={{ color: '#8265F5', fontWeight: '700' }}>Карта Львова</Text></Pressable></View>
-        {viewMode === 'list' && filtered.length === 0 && <Text style={{ textAlign: 'center', marginTop: 45, color: muted }}>Нічого не знайдено. Спробуй інший запит або категорію.</Text>}
-        {viewMode === 'list' && filtered.map(p => <Pressable key={p.id} onPress={() => setSelected(p)} style={[styles.placeCard, { backgroundColor: surface }]}>
-          <View style={styles.cardTop}><View style={styles.iconBox}><Ionicons name={p.icon} size={25} color="#8265F5" /></View><View style={{ flex: 1, gap: 4 }}><Text style={[styles.placeName, { color: fg }]}>{p.name}</Text><Text style={{ color: '#8265F5', fontSize: 12, fontWeight: '700' }}>{p.category}</Text></View><Pressable accessibilityLabel={saved.includes(p.id) ? 'Прибрати з обраного' : 'Додати до обраного'} hitSlop={12} onPress={() => void toggleSaved(p.id)}><Ionicons name={saved.includes(p.id) ? 'bookmark' : 'bookmark-outline'} size={23} color="#8265F5" /></Pressable></View>
-          <Text style={{ color: muted, fontSize: 13, lineHeight: 19, marginTop: 10 }}>{p.description}</Text>
-          <View style={styles.addressRow}><Ionicons name="location-outline" size={15} color={muted} /><Text style={{ color: muted, fontSize: 12, flex: 1 }}>{p.address}</Text></View>
-          <Pressable onPress={() => openMap(p)} style={styles.routeButton}><Ionicons name="navigate-outline" size={17} color="#FFFFFF" /><Text style={{ color: '#FFFFFF', fontWeight: '700' }}>На карті / маршрут</Text></Pressable>
-        </Pressable>)}
-        <Text style={{ textAlign: 'center', color: muted, fontSize: 11, lineHeight: 17, marginTop: 12 }}>Дані про локації можуть змінюватися. Перед відвідуванням перевір графік, ціни та умови доступу. Для вбудованої карти потрібен інтернет. Якщо координати місця не знайдені, відкрий його через кнопку маршруту у списку.</Text>
+
+        <T v="small" style={{ textAlign: 'center', marginTop: 16, fontSize: 11 }}>
+          Дані про локації можуть змінюватися. Перед відвідуванням перевір графік і умови доступу.
+        </T>
       </ScrollView>
+
       <Modal visible={selected !== null} transparent animationType="slide" onRequestClose={() => setSelected(null)}>
-        <View style={styles.overlay}><Pressable style={StyleSheet.absoluteFill} onPress={() => setSelected(null)} /><View style={[styles.sheet, { backgroundColor: surface, paddingBottom: Math.max(insets.bottom, 20) + 12 }]}>
-          <View style={styles.sheetHeader}><Text style={[styles.sheetTitle, { color: fg, flex: 1 }]}>{selected?.name}</Text><Pressable onPress={() => setSelected(null)}><Ionicons name="close" size={26} color={fg} /></Pressable></View>
-          <Text style={{ color: '#8265F5', fontWeight: '700', marginBottom: 10 }}>{selected?.category}</Text>
-          <Text style={{ color: muted, lineHeight: 22 }}>{selected?.description}</Text><Text style={{ color: fg, marginTop: 12, marginBottom: 18 }}>📍 {selected?.address}</Text>
-          <Pressable style={styles.routeButton} onPress={() => selected && openMap(selected)}><Ionicons name="navigate-outline" size={18} color="#FFFFFF" /><Text style={styles.actionText}>Показати маршрут</Text></Pressable>
-          <Pressable style={[styles.sourceButton, { borderColor: dark ? '#48536A' : '#E2DFF0' }]} onPress={() => selected && openUrl(selected.source)}><Ionicons name="open-outline" size={18} color="#8265F5" /><Text style={{ color: '#8265F5', fontWeight: '700' }}>Перевірити джерело</Text></Pressable>
-        </View></View>
+        <View style={styles.overlay}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setSelected(null)} accessibilityLabel="Закрити" />
+          {selected && (
+            <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 20) + 12, borderColor: CATEGORY_STYLE[selected.category].color }]}>
+              <View style={styles.sheetHead}>
+                <View style={[styles.placeIcon, { borderColor: CATEGORY_STYLE[selected.category].color }]}>
+                  <PixelIcon name={CATEGORY_STYLE[selected.category].icon} color={CATEGORY_STYLE[selected.category].color} size={22} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <T v="h" color={C.yellow}>{selected.name}</T>
+                  <T v="tiny" color={CATEGORY_STYLE[selected.category].color} style={{ marginTop: 6 }}>{selected.category.toUpperCase()}</T>
+                </View>
+                <IconButton icon="close" label="Закрити" color={C.muted} size={40} onPress={() => setSelected(null)} />
+              </View>
+              <T v="body" color={C.muted} style={{ marginTop: 14 }}>{selected.description}</T>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12, marginBottom: 18 }}>
+                <PixelIcon name="pin" color={C.cyan} size={14} />
+                <T v="bold" style={{ flex: 1 }}>{selected.address}</T>
+              </View>
+              <PixelButton title="МАРШРУТ" icon="route" onPress={() => void openUrl(routeUrl(`${selected.name}, ${selected.address}`))} />
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+                <PixelButton small title="Я ТУТ" icon="check" variant="cyan" style={{ flex: 1 }} loading={checkingIn} onPress={() => void checkIn(selected)} />
+                <PixelButton small title="ПОДІЯ ТУТ" icon="plus" variant="outline" color={C.pink} style={{ flex: 1 }}
+                  onPress={() => { setSelected(null); router.push({ pathname: '/event-new', params: { place: selected.id } }); }} />
+              </View>
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+                <PixelButton small title="НА КАРТІ" icon="pin" variant="outline" style={{ flex: 1 }} onPress={() => { showOnMap(placeTarget(selected)); setSelected(null); }} />
+                <PixelButton small title={saved.includes(selected.id) ? 'В УЛЮБЛЕНИХ' : 'В УЛЮБЛЕНІ'} icon="star" variant="outline" color={C.yellow} style={{ flex: 1 }} onPress={() => void toggleSaved(selected.id)} />
+              </View>
+              <Pressable onPress={() => void openUrl(selected.source)} hitSlop={10} style={{ alignSelf: 'center', marginTop: 16 }} accessibilityRole="link">
+                <T v="tiny" color={C.cyan}>ДЖЕРЕЛО ІНФОРМАЦІЇ ↗</T>
+              </Pressable>
+            </View>
+          )}
+        </View>
       </Modal>
     </View>
   );
 }
+
 const styles = StyleSheet.create({
-  headingRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 20 },
-  title: { fontSize: 26, fontWeight: '900' }, subtitle: { fontSize: 13, marginTop: 5 },
-  favoriteButton: { width: 48, height: 48, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
-  search: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, height: 52, borderRadius: 17, marginBottom: 19 },
-  chip: { borderRadius: 22, paddingVertical: 11, paddingHorizontal: 16 },
-  countRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginVertical: 14 },
-  mapLink: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  placeCard: { borderRadius: 21, padding: 16, marginBottom: 13 },
-  cardTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  iconBox: { width: 50, height: 50, backgroundColor: '#EEE9FF', borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
-  placeName: { fontSize: 16, fontWeight: '800' },
-  addressRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12 },
-  routeButton: { backgroundColor: '#8265F5', borderRadius: 13, paddingVertical: 13, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 9, marginTop: 15 },
-  overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: '#00000099' },
-  sheet: { borderTopLeftRadius: 27, borderTopRightRadius: 27, padding: 22 },
-  sheetHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 },
-  sheetTitle: { fontSize: 21, fontWeight: '900' },
-  actionText: { color: '#FFFFFF', fontWeight: '800' },
-  sourceButton: { borderWidth: 1, borderRadius: 13, paddingVertical: 13, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 9, marginTop: 10 },
+  page: { paddingHorizontal: 18, paddingBottom: 40 },
+  head: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 16 },
+  chipsScroll: { marginHorizontal: -18 },
+  chips: { paddingHorizontal: 18, gap: 8 },
+  mapFrame: { borderWidth: 3, borderColor: C.blue, borderRadius: 12, padding: 3, marginVertical: 16 },
+  mapInner: { height: 300, borderWidth: 2, borderColor: C.blue, borderRadius: 8, overflow: 'hidden', backgroundColor: C.panelDeep },
+  mapBar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 8, paddingTop: 8, paddingBottom: 4 },
+  sectionHead: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 22, marginBottom: 6 },
+  place: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12 },
+  placeMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  placeIcon: { width: 50, height: 50, borderWidth: 3, alignItems: 'center', justifyContent: 'center', backgroundColor: C.panelDeep },
+  star: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: '#000000AA' },
+  sheet: { backgroundColor: C.panel, borderTopWidth: 3, padding: 20 },
+  sheetHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
 });

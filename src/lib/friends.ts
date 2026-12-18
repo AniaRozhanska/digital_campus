@@ -165,10 +165,17 @@ export async function deleteRequest(requestId: string) {
 }
 
 export function friendlyError(error: unknown): string {
-  if (error instanceof Error && error.message) {
-    if (/network|fetch/i.test(error.message)) return 'Немає з’єднання з сервером. Перевір інтернет.';
-    return error.message;
+  const message = error instanceof Error ? error.message
+    : error && typeof error === 'object' && 'message' in error ? String((error as { message: unknown }).message)
+      : '';
+  if (!message) return 'Щось пішло не так. Спробуй ще раз.';
+  if (/too_far/i.test(message)) return 'Ти задалеко від цього місця. Підійди ближче (до 300 м).';
+  if (/blocked_user/i.test(message)) return 'Спілкування недоступне: один із вас заблокував іншого.';
+  if (/duplicate key value.*blocks_pkey/i.test(message)) return 'Цього студента вже заблоковано.';
+  if (/auth session missing|jwt expired|not authenticated|permission denied for function/i.test(message)) return 'Спочатку увійди в акаунт';
+  if (/could not find the function|relation .* does not exist|could not find the table/i.test(message)) {
+    return 'У Supabase бракує таблиць або функцій. Виконай SQL-файли з папки supabase/';
   }
-  if (error && typeof error === 'object' && 'message' in error) return String((error as { message: unknown }).message);
-  return 'Щось пішло не так. Спробуй ще раз.';
+  if (/network|fetch/i.test(message)) return 'Немає з’єднання з сервером. Перевір інтернет.';
+  return message;
 }

@@ -2,6 +2,7 @@
 // Схема та права доступу — у supabase/messages.sql і supabase/unread.sql.
 import { File } from 'expo-file-system';
 import { getMyId } from './friends';
+import { isHidden, loadBlocksSafe } from './safety';
 import { supabase } from './supabase';
 
 export type ChatMessage = {
@@ -95,6 +96,11 @@ export async function loadConversations(): Promise<Conversation[]> {
     if (message.receiver_id === me && !message.read_at) {
       unreadByPartner.set(other, (unreadByPartner.get(other) ?? 0) + 1);
     }
+  }
+  // Чати із заблокованими (в будь-який бік) не показуємо.
+  const blocks = await loadBlocksSafe();
+  for (const other of [...lastByPartner.keys()]) {
+    if (isHidden(blocks, other)) lastByPartner.delete(other);
   }
   if (lastByPartner.size === 0) return [];
 
